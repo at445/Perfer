@@ -4,6 +4,7 @@ add_mlir_library(MLIRPerfSim
   ExecutionView.cpp
   JsonConfig.cpp
   PlaybackEngine.cpp
+  Report.cpp
   ResourceLedger.cpp
   ScheduleView.cpp
   TargetModel.cpp

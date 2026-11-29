@@ -15,3 +15,13 @@ add_test(
 )
 set_tests_properties(fixture_base_input_with_prior PROPERTIES
   PASS_REGULAR_EXPRESSION "with prior: systolic_npu_base.*OK:")
+
+# Replay report: the verified program must produce the canonical cycle count
+# (la=52, lb=84, compute=150, store=234) surfaced through the report block.
+add_test(
+  NAME fixture_base_report
+  COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/input.mlir
+               --target=${CMAKE_CURRENT_SOURCE_DIR}/target.mlir
+)
+set_tests_properties(fixture_base_report PROPERTIES
+  PASS_REGULAR_EXPRESSION "total_cycles: 234.*op4 dma_store@dma_write#0: start=150 done=234")

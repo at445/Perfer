@@ -7,8 +7,13 @@
 #include "perf/Dialect/PerfAttrs.h"
 #include "perf/Dialect/PerfDialect.h"
 #include "perf/Dialect/PerfOps.h"
-#include "perf/Sim/TargetModel.h"
+#include "perf/Sim/DependencyGraph.h"
+#include "perf/Sim/ExecutionView.h"
 #include "perf/Sim/JsonConfig.h"
+#include "perf/Sim/PlaybackEngine.h"
+#include "perf/Sim/Report.h"
+#include "perf/Sim/ScheduleView.h"
+#include "perf/Sim/TargetModel.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/AsmState.h"
@@ -257,5 +262,23 @@ int main(int argc, char **argv) {
                             ? llvm::StringRef(targetFilename)
                             : llvm::StringRef(configFilename);
   llvm::outs() << "OK: " << inputFilename << " against " << cfg << "\n";
+
+  // Replay the verified program against the target and write the report to
+  // --output ('-' = stdout, the default).
+  std::string errorMessage;
+  auto output = openOutputFile(outputFilename, &errorMessage);
+  if (!output) {
+    llvm::errs() << errorMessage << "\n";
+    return 1;
+  }
+
+  auto view = perf::ExecutionView::build(*mod);
+  auto schedule = perf::ScheduleView::build(view);
+  auto deps = perf::DependencyGraph::build(view);
+  perf::PlaybackEngine engine(target, view, std::move(schedule),
+                              std::move(deps));
+  auto report = engine.run();
+  perf::dumpReport(output->os(), report, &view);
+  output->keep();
   return 0;
 }
