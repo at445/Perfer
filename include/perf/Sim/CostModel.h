@@ -32,6 +32,7 @@
 
 #include "llvm/ADT/SmallVector.h"
 
+#include <cassert>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -166,6 +167,57 @@ struct Quote {
   /// `isolated_lower_bound=N` line. This is the canonical shape tests
   /// assert against.
   std::string str() const;
+};
+
+//===----------------------------------------------------------------------===//
+// QuoteBuilder
+//===----------------------------------------------------------------------===//
+
+/// Assembles a Quote phase by phase and derives `isolatedLowerBound` from
+/// the sum of the phase nominal windows. The lower bound is a pure derived
+/// quantity (a serialized sum) — it is never maintained separately — so the
+/// builder computes it in build() rather than asking the caller to set it.
+///
+/// CostModel::evaluate stays a pure function that computes nominal windows
+/// and demands; the builder is only the assembler that keeps phase order and
+/// removes the "declare an empty Quote, then fill its fields" pattern.
+/// Demands attach to the most recently added phase.
+class QuoteBuilder {
+public:
+  /// Start a new phase (name + nominal window); subsequent demands attach
+  /// to it until the next addPhase.
+  QuoteBuilder &addPhase(llvm::StringRef name, int64_t nominal) {
+    phases_.push_back(Phase{name.str(), nominal, {}});
+    return *this;
+  }
+
+  /// Attach a pre-built demand to the current phase (must follow addPhase).
+  QuoteBuilder &addDemand(std::unique_ptr<Demand> demand) {
+    assert(!phases_.empty() && "addDemand requires a phase");
+    phases_.back().demands.push_back(std::move(demand));
+    return *this;
+  }
+
+  /// Emplace a concrete Demand type T onto the current phase, forwarding the
+  /// arguments straight to T's constructor.
+  template <typename T, typename... Args>
+  QuoteBuilder &emplace(Args &&...args) {
+    return addDemand(std::make_unique<T>(std::forward<Args>(args)...));
+  }
+
+  /// Finalize: move out the phase chain and derive the isolated lower bound.
+  Quote build() {
+    Quote q;
+    int64_t bound = 0;
+    for (const auto &p : phases_)
+      bound += p.nominalWindow;
+    q.phases = std::move(phases_);
+    q.isolatedLowerBound = bound;
+    return q;
+  }
+
+private:
+  llvm::SmallVector<Phase, 4> phases_;
 };
 
 //===----------------------------------------------------------------------===//

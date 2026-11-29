@@ -243,32 +243,21 @@ DmaCostModel::evaluate(OpInstance op) const {
   const std::string channel =
       placement.first + "#" + std::to_string(placement.second);
 
-  Quote est;
-  Phase issue;
-  issue.name = "issue";
-  issue.nominalWindow = dma->fixedLatencyCycles;
-  issue.demands.push_back(std::make_unique<BlockQueueDemand>(
-      channel, Direction::Read, "issue", dma->fixedLatencyCycles));
-  est.phases.push_back(std::move(issue));
-
-  Phase transfer;
-  transfer.name = "transfer";
-  transfer.nominalWindow = std::max(busCycles, bankBound);
+  QuoteBuilder b;
+  b.addPhase("issue", dma->fixedLatencyCycles)
+      .emplace<BlockQueueDemand>(channel, Direction::Read, "issue",
+                                 dma->fixedLatencyCycles);
+  b.addPhase("transfer", std::max(busCycles, bankBound));
   // The bus is a shared, serial channel: it serves at most
   // bytes_per_cycle per cycle, so concurrent transfers contend for it
   // cycle by cycle, just like the bank ports. Quote it as a CycleDemand so
   // the engine's priority arbiter splits bandwidth among overlapping
   // transfers rather than letting each assume full rate (the causal error
   // a non-exclusive demand would allow).
-  transfer.demands.push_back(std::make_unique<CycleDemand>(
-      "dram_bus#0", busDir, "bus", busCycles, role));
+  b.emplace<CycleDemand>("dram_bus#0", busDir, "bus", busCycles, role);
   for (auto &d : bankSide)
-    transfer.demands.push_back(std::move(d));
-  est.phases.push_back(std::move(transfer));
-
-  est.isolatedLowerBound =
-      dma->fixedLatencyCycles + transfer.nominalWindow;
-  return est;
+    b.addDemand(std::move(d));
+  return b.build();
 }
 
 //===----------------------------------------------------------------------===//
@@ -289,12 +278,7 @@ SystolicOsCostModel::evalArrayInit(ArrayInitOp op) const {
   const int64_t n = op.getN();
   const auto calib = target_.getPriorAttr().getCalibration();
 
-  Quote est;
-  Phase init;
-  init.name = "init";
-  init.demands.push_back(
-      std::make_unique<BlockFollowDemand>(channel, "array"));
-
+  QuoteBuilder b;
   if (Value src = op.getDst()) {
     // Operand form: pour existing partial sums — reads the acc bank, the
     // only C read in the whole dialect (core spec section 2.5).
@@ -306,14 +290,15 @@ SystolicOsCostModel::evalArrayInit(ArrayInitOp op) const {
     const auto space = target_.findMemSpace(spaceAttr.getName());
     if (!space)
       return std::nullopt;
+    auto fills = bankDemands(*space, range->first, range->second,
+                             Direction::Read, "fill", Role::Execute);
     int64_t bound = 0;
-    for (auto &d : bankDemands(*space, range->first, range->second,
-                               Direction::Read, "fill", Role::Execute)) {
+    for (const auto &d : fills)
       bound = std::max(bound, d->span);
-      init.demands.push_back(std::move(d));
-    }
-    init.nominalWindow = bound + calib.getExtraPreloadCycles();
-    est.isolatedLowerBound = init.nominalWindow;
+    b.addPhase("init", bound + calib.getExtraPreloadCycles());
+    b.addDemand(std::make_unique<BlockFollowDemand>(channel, "array"));
+    for (auto &d : fills)
+      b.addDemand(std::move(d));
   } else {
     // Operandless: zero synthesis through the zero-writer path. The fill
     // writes m×n zeros into the PE registers, laid out like a C tile: rows
@@ -326,14 +311,13 @@ SystolicOsCostModel::evalArrayInit(ArrayInitOp op) const {
     const int64_t rowsPerC = llvm::divideCeil(
         m * n * 4, space->rowWidthBytes); // i32 partial sums
     const int64_t span = llvm::divideCeil(rowsPerC, space->banks);
-    init.demands.push_back(std::make_unique<CycleDemand>(
+    b.addPhase("init", span + calib.getExtraPreloadCycles());
+    b.addDemand(std::make_unique<BlockFollowDemand>(channel, "array"));
+    b.addDemand(std::make_unique<CycleDemand>(
         "acc_bank#0.wr", Direction::Write, "fill", span, Role::ZeroWriter));
-    init.nominalWindow = span + calib.getExtraPreloadCycles();
-    est.isolatedLowerBound = init.nominalWindow;
   }
 
-  est.phases.push_back(std::move(init));
-  return est;
+  return b.build();
 }
 
 std::optional<Quote>
@@ -386,21 +370,21 @@ SystolicOsCostModel::evalCompute(ComputeOp op) const {
     return bound;
   };
 
-  Quote est;
-  Phase input;
-  input.name = "input";
-  input.demands.push_back(
-      std::make_unique<BlockFollowDemand>(channel, "array"));
-  const int64_t boundA = inputDemands(op.getA(), spadA, *rangeA, "A",
-                                      input.demands);
-  const int64_t boundB = inputDemands(op.getB(), spadB, *rangeB, "B",
-                                      input.demands);
+  llvm::SmallVector<std::unique_ptr<Demand>, 4> aDemands, bDemands;
+  const int64_t boundA = inputDemands(op.getA(), spadA, *rangeA, "A", aDemands);
+  const int64_t boundB = inputDemands(op.getB(), spadB, *rangeB, "B", bDemands);
+
+  QuoteBuilder b;
   const int64_t skewWindow =
       array->inputSkew ? m + k - 1 : std::max(m, k);
-  input.nominalWindow =
-      std::max(skewWindow, std::max(boundA, boundB)) +
-      calib.getExtraFillCycles();
-  est.phases.push_back(std::move(input));
+  b.addPhase("input",
+             std::max(skewWindow, std::max(boundA, boundB)) +
+                 calib.getExtraFillCycles());
+  b.addDemand(std::make_unique<BlockFollowDemand>(channel, "array"));
+  for (auto &d : aDemands)
+    b.addDemand(std::move(d));
+  for (auto &d : bDemands)
+    b.addDemand(std::move(d));
 
   if (op.getWriteback()) {
     const auto rangeC = rowRangeOf(op.getC());
@@ -410,30 +394,21 @@ SystolicOsCostModel::evalCompute(ComputeOp op) const {
     if (!accSpace)
       return std::nullopt;
 
-    Phase writeback;
-    writeback.name = "writeback";
+    auto writes = bankDemands(*accSpace, rangeC->first, rangeC->second,
+                              Direction::Write, "C", Role::Execute);
     int64_t bound = 0;
-    for (auto &d : bankDemands(*accSpace, rangeC->first, rangeC->second,
-                               Direction::Write, "C", Role::Execute)) {
+    for (const auto &d : writes)
       bound = std::max(bound, d->span);
-      writeback.demands.push_back(std::move(d));
-    }
-    writeback.nominalWindow =
-        std::max(n, bound) + array->accReadScaleCycles +
-        array->accReadActCycles + calib.getExtraWritebackCycles();
-    est.phases.push_back(std::move(writeback));
+    b.addPhase("writeback",
+               std::max(n, bound) + array->accReadScaleCycles +
+                   array->accReadActCycles +
+                   calib.getExtraWritebackCycles());
+    for (auto &d : writes)
+      b.addDemand(std::move(d));
   }
 
-  Phase tail;
-  tail.name = "tail";
-  tail.nominalWindow = calib.getExtraDrainCycles();
-  est.phases.push_back(std::move(tail));
-
-  int64_t bound = 0;
-  for (const auto &p : est.phases)
-    bound += p.nominalWindow;
-  est.isolatedLowerBound = bound;
-  return est;
+  b.addPhase("tail", calib.getExtraDrainCycles());
+  return b.build();
 }
 
 std::optional<Quote>
