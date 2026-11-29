@@ -126,9 +126,12 @@ PlaybackEngine::PlaybackEngine(const TargetModel &target,
                                const ExecutionView &view,
                                ScheduleView schedule,
                                DependencyGraph deps) {
-  // Pre-build every ledger from the target (no lazy creation).
-  for (const auto &ex : target.executors())
-    fifo_[ex.name()] = std::make_unique<FifoLedger>(ex.name());
+  // Pre-build every ledger from the target (no lazy creation). DMA executors
+  // get their per-stream outstanding slots; other fifo resources are serial.
+  for (const auto &ex : target.executors()) {
+    const int64_t slots = ex.dma ? ex.dma->maxOutstanding : 1;
+    fifo_[ex.name()] = std::make_unique<FifoLedger>(ex.name(), slots);
+  }
   for (const auto &ln : target.links())
     prio_[ln.name()] = std::make_unique<PriorityLedger>(ln.name(), losses_);
   for (const auto &space : target.memSpaces())
@@ -169,8 +172,8 @@ PlaybackEngine::PlaybackEngine(const TargetModel &target,
 }
 
 PlaybackEngine::PlaybackEngine(PlaybackSpec spec) {
-  for (const std::string &name : spec.fifo)
-    fifo_[name] = std::make_unique<FifoLedger>(name);
+  for (const auto &f : spec.fifo)
+    fifo_[f.name] = std::make_unique<FifoLedger>(f.name, f.maxOutstanding);
   for (const std::string &name : spec.priority)
     prio_[name] = std::make_unique<PriorityLedger>(name, losses_);
 

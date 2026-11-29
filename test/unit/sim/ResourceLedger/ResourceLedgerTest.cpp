@@ -43,6 +43,34 @@ TEST(ResourceLedgerTest, FifoQueueSerializes) {
   EXPECT_EQ(ch.reservations()[1].done, 8);
 }
 
+TEST(ResourceLedgerTest, FifoConcurrentSlots) {
+  // With max_outstanding=3, three requests serve concurrently (each holding
+  // a distinct slot [0,4)); a fourth waits for the earliest slot to free.
+  FifoLedger ch("dma_read#0", /*maxOutstanding=*/3);
+  EXPECT_EQ(ch.maxOutstanding(), 3);
+
+  EXPECT_EQ(ch.earliestStart(0), 0);
+  EXPECT_EQ(ch.book(0, 4, "a"), 4); // slot 0 -> free at 4
+  EXPECT_EQ(ch.earliestStart(0), 0); // slots 1,2 still free
+  EXPECT_EQ(ch.book(0, 4, "b"), 4); // slot 1 -> free at 4
+  EXPECT_EQ(ch.earliestStart(0), 0);
+  EXPECT_EQ(ch.book(0, 4, "c"), 4); // slot 2 -> free at 4
+
+  // All three slots now free at 4: the fourth request waits until 4.
+  EXPECT_EQ(ch.earliestStart(0), 4);
+  EXPECT_EQ(ch.book(4, 4, "d"), 8);
+  EXPECT_EQ(ch.occupancy(), 16); // four spans of 4
+}
+
+TEST(ResourceLedgerTest, FifoSingleSlotEquivalentToSerial) {
+  // max_outstanding=1 (the default) keeps strict serialization.
+  FifoLedger ch("dma_read#0", /*maxOutstanding=*/1);
+  EXPECT_EQ(ch.book(0, 4, "a"), 4);
+  EXPECT_EQ(ch.earliestStart(0), 4);
+  EXPECT_EQ(ch.book(4, 4, "b"), 8);
+  EXPECT_EQ(ch.earliestStart(0), 8);
+}
+
 //===----------------------------------------------------------------------===//
 // rolePriorityGroup / cycleLess
 //===----------------------------------------------------------------------===//

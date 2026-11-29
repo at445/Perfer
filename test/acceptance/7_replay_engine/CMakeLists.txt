@@ -17,8 +17,9 @@
 #   8_phase_chaining        phase-chain machinery (white-box)
 #   9_timeline              fast-forward / ReqActive / awaitNextEvent (white-box)
 #   10_arbitration_order    declaration order + role tie-breaks (white-box)
+#   11_dma_outstanding      max_outstanding slots + Reader/Writer stream split
 #
-# The spec tests (0..6, 8..10) build hand-written PlaybackSpecs; the
+# The spec tests (0..6, 8..11) build hand-written PlaybackSpecs; the
 # end-to-end test (7) drives the MLIR path with data/{target,prior,program}.mlir.
 # ---------------------------------------------------------------------------
 
@@ -32,6 +33,7 @@ add_perf_unittest(ReplayDeadlock 6_deadlock/DeadlockTest.cpp)
 add_perf_unittest(ReplayPhaseChaining 8_phase_chaining/PhaseChainingTest.cpp)
 add_perf_unittest(ReplayTimeline 9_timeline/TimelineTest.cpp)
 add_perf_unittest(ReplayArbitrationOrder 10_arbitration_order/ArbitrationOrderTest.cpp)
+add_perf_unittest(ReplayDmaOutstanding 11_dma_outstanding/DmaOutstandingTest.cpp)
 
 # End-to-end needs the MLIR front-end and the shared test helpers.
 add_perf_unittest(ReplayEndToEnd 7_end_to_end/EndToEndTest.cpp)
@@ -52,7 +54,8 @@ target_compile_definitions(ReplayEndToEnd PRIVATE
 foreach(t
     ReplayFifoQueue ReplayPreemption ReplayDeclaration ReplayActualStart
     ReplayOccupancy ReplayArrayInit ReplayDeadlock ReplayEndToEnd
-    ReplayPhaseChaining ReplayTimeline ReplayArbitrationOrder)
+    ReplayPhaseChaining ReplayTimeline ReplayArbitrationOrder
+    ReplayDmaOutstanding)
   target_link_libraries(${t} PRIVATE MLIRPerfSim)
   target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 endforeach()

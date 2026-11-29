@@ -44,7 +44,7 @@ protected:
 
 // The five-op chain replays as (see CostModelTest for each op's quote):
 //   la(0): issue[0,20) + transfer bus[20,52) + 4 banks[20,28)  -> done 52
-//   lb(1): issue waits for la's channel -> [20,40) -> start 20
+//   lb(1): issue concurrent with la (max_outstanding=8 -> start 0)
 //          transfer bus waits for la's bus -> [52,84)          -> done 84
 //   i0(2): init[0,4)                                           -> done 4
 //   c0(3): input waits for max(la=52, lb=84, i0=4) = 84        -> start 84
@@ -57,7 +57,7 @@ TEST_F(EndToEndTest, FiveOpChainTimeline) {
 
   EXPECT_EQ(r.startTime[0], 0);   // la
   EXPECT_EQ(r.doneTime[0], 52);
-  EXPECT_EQ(r.startTime[1], 20);  // lb queued behind la's channel
+  EXPECT_EQ(r.startTime[1], 0);   // lb: issues concurrently (8 outstanding slots)
   EXPECT_EQ(r.doneTime[1], 84);
   EXPECT_EQ(r.startTime[2], 0);   // i0
   EXPECT_EQ(r.doneTime[2], 4);
@@ -67,10 +67,11 @@ TEST_F(EndToEndTest, FiveOpChainTimeline) {
   EXPECT_EQ(r.doneTime[4], 234);
 }
 
-TEST_F(EndToEndTest, FifoQueueWaitAttribution) {
+TEST_F(EndToEndTest, ConcurrentDmaIssueNoQueueWait) {
   SimReport r = run();
-  // lb's issue waited 20 cycles for la to release the dma_read channel.
-  EXPECT_EQ(r.losses.lookup("op1").lookup("queue:dma_read#0"), 20);
+  // max_outstanding=8 lets lb issue concurrently with la: no channel queue
+  // wait is attributed to lb.
+  EXPECT_EQ(r.losses.lookup("op1").lookup("queue:dma_read#0"), 0);
 }
 
 TEST_F(EndToEndTest, ResourceOccupancy) {
