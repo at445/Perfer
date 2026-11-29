@@ -128,12 +128,12 @@ Gemmini is currently the only planned calibration target, with its RTL simulatio
 
 | Level       | Scope                                                         | Error target                                                     | Status      |
 | ----------- | ------------------------------------------------------------- | ---------------------------------------------------------------- | ----------- |
-| Simple ops  | matmul with one or a few tiles, straight-line IR              | ±3%                                                             | Not started |
+| Simple ops  | matmul with one or a few tiles, straight-line IR              | ±3%                                                             | **Single tile: +0.37%** (269 RTL vs 270 replayed) — [evidence](test/acceptance/8_gemmini_simple/) |
 | Complex ops | multi-tile, double-buffered, software-pipelined matmul / conv | ±5%                                                             | Not started |
 | Networks    | end-to-end sequences of operator layers                       | mean and max error within ±10%, with covered layer types stated | Not started |
 | LLMs        | small to mainstream-scale LLMs                                | no absolute-error commitment; trend and ranking only             | Not started |
 
-- Simple ops are the calibration anchor: golden tests align every op's start/end cycle by cycle, and the basic parameters (DMA latency, array_init, stream, fill/drain) are calibrated at this level.
+- Simple ops are the calibration anchor: golden tests align every op's start/end cycle by cycle, and the basic parameters (DMA latency, array_init, stream, fill/drain) are calibrated at this level. The first anchor point is calibrated against Gemmini RTL (chipyard 1.15.0 / GemminiRocketConfig / Verilator 5.020): on a single-tile 16×16 output-stationary matmul, Perfer replays total cycles within **+0.37%** of the Verilator golden, and the systolic compute stream matches cycle-for-cycle with no correction. Full provenance and a one-command reproduction flow live in [test/acceptance/8_gemmini_simple/](test/acceptance/8_gemmini_simple/) (golden record: [golden.json](test/acceptance/8_gemmini_simple/golden.json)).
 - Complex ops introduce stalls and overlap, mainly exercising cross-resource bubble modeling.
 - Network-level errors both accumulate and cancel, so they are reported as a distribution rather than per-layer commitments.
 - For candidate-comparison scenarios (before/after, autotuning), we additionally report Kendall's τ and top-k hit rate for candidate ranking.
