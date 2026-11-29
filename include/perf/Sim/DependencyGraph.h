@@ -1,8 +1,8 @@
 // DependencyGraph.h - Token use-def dependency graph over executor ops.
 //
-// Architecture doc section 4.4: cross-resource waiting can only come from
-// the dependency graph. Without it the simulator would pack every resource
-// back to back and systematically erase cross-resource bubbles.
+// Cross-resource waiting can only come from the dependency graph. Without
+// it the simulator would pack every resource back to back and
+// systematically erase cross-resource bubbles.
 //
 // Built from the token Value use-def edges cached in ExecutionView. Note
 // the spec's division of labor: token use-def resolves ordering only; the
