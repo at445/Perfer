@@ -26,7 +26,7 @@ perf.target_def @systolic_npu_v1 #perf.target<
         read_ports = 1, write_ports = 1,
         fixed_latency_cycles = 20,
         max_outstanding = 8,
-        burst_bytes = 64
+        bytes_per_burst = 64
       >
     >,
     #perf.executor<
@@ -36,7 +36,7 @@ perf.target_def @systolic_npu_v1 #perf.target<
         read_ports = 1, write_ports = 1,
         fixed_latency_cycles = 20,
         max_outstanding = 8,
-        burst_bytes = 64
+        bytes_per_burst = 64
       >
     >,
     #perf.executor<

@@ -1,4 +1,5 @@
 add_mlir_library(MLIRPerfSim
+  CostModel.cpp
   DependencyGraph.cpp
   ExecutionView.cpp
   JsonConfig.cpp

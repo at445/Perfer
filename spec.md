@@ -69,7 +69,7 @@ Every memory space carries both spatial and temporal semantics:
 The hardware configuration describes the structural parameters and calibration corrections of the target NPU. It takes no part in IR semantic correctness, but it determines the numbers in a performance prediction:
 
 - the verifier uses it to check legality (R1 connectivity, R5 capacity);
-- the cost model uses it to compute each op's EstimatedTiming;
+- the cost model uses it to compute each op's Quote;
 - the simulator uses it to derive resource timelines.
 
 Running the same IR against a different configuration leaves semantics unchanged and the performance prediction different. The verifier and the simulator must share one configuration; they must not operate on different hardware assumptions.
@@ -302,8 +302,8 @@ perf.target_def @systolic_npu_v1 #perf.design<
   dma_write_ports = 1,
   arrays = 1,
   dma_channel = #perf.dma<
-    bus_bytes_per_cycle = 16, fixed_latency_cycles = 20,
-    max_outstanding = 8, burst_bytes = 64
+    bytes_per_cycle = 16, fixed_latency_cycles = 20,
+    max_outstanding = 8, bytes_per_burst = 64
   >,
   array_uarch = #perf.array<
     topology = "systolic",
@@ -390,7 +390,7 @@ Gemmini's storage contract, arbitration rules and compute access-stream generati
 2. Generate IR and a schedule with this compiler, run this simulator, and obtain `C_sim`.
 3. Construct an equivalent computation on Gemmini, run Verilator, VCS or FireSim, and obtain `C_rtl`.
 4. Compare DMA, array, bank arbitration, bubbles and writeback separately.
-5. Correct EstimatedTiming and the configuration.
+5. Correct the Quote and the configuration.
 6. Report the error within a stated coverage range.
 
 There are two ways to construct the equivalent computation. The end-to-end route has this compiler emit Gemmini RoCC code and run it under a cycle-accurate simulator; it is the strictest and the most work. The hand-written route writes Gemmini C code whose tile, DMA and compute order mirrors the schedule in this IR, which suits quick calibration.
@@ -448,8 +448,8 @@ perf.target_def @systolic_npu_v1 #perf.design<
   dma_write_ports = 1,
   arrays = 1,
   dma_channel = #perf.dma<
-    bus_bytes_per_cycle = 16, fixed_latency_cycles = 20,
-    max_outstanding = 8, burst_bytes = 64
+    bytes_per_cycle = 16, fixed_latency_cycles = 20,
+    max_outstanding = 8, bytes_per_burst = 64
   >,
   array_uarch = #perf.array<
     topology = "systolic",

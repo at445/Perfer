@@ -37,14 +37,14 @@ module attributes {perf.target = #perf.target<
       spaces = ["spad", "acc"],
       config = #perf.dma<read_ports = 1, write_ports = 1,
                          fixed_latency_cycles = 20,
-                         max_outstanding = 8, burst_bytes = 64>
+                         max_outstanding = 8, bytes_per_burst = 64>
     >,
     #perf.executor<
       kind = "dma_write", count = 1,
       spaces = ["spad", "acc"],
       config = #perf.dma<read_ports = 1, write_ports = 1,
                          fixed_latency_cycles = 20,
-                         max_outstanding = 8, burst_bytes = 64>
+                         max_outstanding = 8, bytes_per_burst = 64>
     >
   ],
   links = [

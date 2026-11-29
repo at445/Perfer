@@ -66,7 +66,7 @@ TEST_F(TargetModelTest, DmaDerivedMethods) {
       .writePorts = 1,
       .fixedLatencyCycles = 20,
       .maxOutstanding = 8,
-      .burstBytes = 64,
+      .bytesPerBurst = 64,
   };
   const int64_t bw = 16;
 

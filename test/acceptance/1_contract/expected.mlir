@@ -15,8 +15,8 @@
 // off `kind` / resource type and built into the simulator, not the target:
 //   dma_read / dma_write  -> BlockQueueDemand  (whole-burst queue)   + fifo
 //   array                 -> BlockFollowDemand (follow actual window)+ fifo
-//   dram_bus link         -> BlockOffsetDemand (queued, non-preempt.)+ fifo
-//   bank ports (sram) -> CycleDemand       (per-cycle contention)+ priority
+//   dram_bus link         -> CycleDemand       (per-cycle contention)+ priority
+//   bank ports (sram)     -> CycleDemand       (per-cycle contention)+ priority
 module {
   perf.target_def @systolic_npu_v1 <
     version = 5,
@@ -52,13 +52,13 @@ module {
                             config = #perf.dma<read_ports = 1, write_ports = 1,
                                                fixed_latency_cycles = 20,
                                                max_outstanding = 8,
-                                               burst_bytes = 64>>,
+                                               bytes_per_burst = 64>>,
       #perf.executor<kind = "dma_write", count = 1,
                             spaces = ["spad", "acc"],
                             config = #perf.dma<read_ports = 1, write_ports = 1,
                                                fixed_latency_cycles = 20,
                                                max_outstanding = 8,
-                                               burst_bytes = 64>>
+                                               bytes_per_burst = 64>>
     ],
     links = [
       // One shared DRAM channel; the simulator derives DMA transfer nominal

@@ -171,7 +171,7 @@ perf::targetAttrFromJsonConfig(StringRef filename,
       auto dmaCfg = perf::DmaAttr::get(
           ctx, ar.getInt("read_ports"), ar.getInt("write_ports"),
           ar.getInt("fixed_latency_cycles"), ar.getInt("max_outstanding"),
-          ar.getInt("burst_bytes"));
+          ar.getInt("bytes_per_burst"));
       int64_t readPorts = ar.getInt("read_ports");
       int64_t writePorts = ar.getInt("write_ports");
       if (!ar.ok)

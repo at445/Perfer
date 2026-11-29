@@ -50,7 +50,7 @@
         "write_ports": 1,
         "fixed_latency_cycles": 20,
         "max_outstanding": 8,
-        "burst_bytes": 64
+        "bytes_per_burst": 64
       }
     }
   ],
