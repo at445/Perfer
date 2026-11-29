@@ -23,11 +23,43 @@ target (±3% on total cycles, golden per-op start/end alignment):
 Total cycles is within the ±3% Simple-ops target. The systolic-array stream
 (compute) matches exactly with no correction.
 
-## How the golden record was produced
+## Evidence chain (reproduce it yourself)
 
-RTL ground truth lives outside the build. The probe is
-`bareMetalC/perfer_probe.c` in the gemmini-rocc-tests tree (chipyard
-submodule), built by `bareMetalC/perfer_probe.mk` into two binaries:
+Everything needed to re-derive the golden record is in this directory's
+`probe/`:
+
+- `probe/perfer_probe.c` — the bare-metal RoCC probe. It drives exactly the
+  `input.mlir` sequence on real Gemmini hardware, printing `PROBE` lines for
+  both a fenced (per-instruction isolated) and an unpipelined-fenced
+  (pipelined + counter CSR) variant. It also asserts functional correctness
+  (C == A·B) so the timing is tied to a correct computation.
+- `probe/perfer_probe.mk` — standalone bare-metal build (no autoconf).
+- `probe/run_golden.sh` — one-command reproduction: builds the probe, runs
+  both variants on the Verilator simulator, parses the `PROBE` lines, and
+  rewrites `golden.json` with fresh provenance metadata.
+- `probe/check_golden.sh` — re-runs Perfer and computes the actual error
+  percentage against `golden.json` (no hardcoded number), failing outside
+  the ±3% tolerance.
+
+One-time RTL setup (hours, not part of CI):
+
+```bash
+# chipyard 1.15.0 with the gemmini submodule, then:
+cd $CHIPYARD/sims/verilator && make CONFIG=GemminiRocketConfig
+```
+
+Reproduce / regenerate the golden record:
+
+```bash
+CHIPYARD_DIR=/path/to/chipyard bash probe/run_golden.sh   # rewrites golden.json
+bash probe/check_golden.sh ./build/tools/perf/perf test/acceptance/8_gemmini_simple
+# -> golden_total=269 perfer_total=270 error=0.372% tolerance=±3% -> PASS
+```
+
+The same numbers are pinned as a CTest assertion so a regression in the cost
+model fails CI without needing the RTL toolchain.
+
+The probe is built into two binaries:
 
 1. **Fenced run** (`perfer_probe_fenced.riscv`): each RoCC instruction is
    fenced and timed with `rdcycle` in isolation (mvin_A=89, mvin_B=97,
