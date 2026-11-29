@@ -57,8 +57,8 @@ struct Q {
 
 struct S {
   PlaybackSpec spec;
-  S &fifo(std::string n) {
-    spec.fifo.push_back(std::move(n));
+  S &fifo(std::string n, int64_t slots = 1) {
+    spec.fifo.push_back({std::move(n), slots});
     return *this;
   }
   S &prio(std::string n) {

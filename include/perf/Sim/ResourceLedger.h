@@ -26,7 +26,9 @@
 
 #include <cstdint>
 #include <optional>
+#include <queue>
 #include <string>
+#include <vector>
 
 namespace perf {
 
@@ -145,19 +147,37 @@ inline bool cycleLess(const CycleRequest &a, const CycleRequest &b) {
 /// queue order is the declaration order (= program order), which is provably
 /// equivalent to timeline settlement given non-preemption and the
 /// declaration invariant (window_start never before now).
+///
+/// `maxOutstanding` is the number of concurrent transaction slots. With 1
+/// slot this is strict serialization (the prior single `free_at` behavior);
+/// with N slots up to N requests can be in flight at once — the DMA engine's
+/// per-stream outstanding-request limit (core spec / DmaAttr::max_outstanding).
+/// Each slot is held from its serve cycle until `start + span`.
 class FifoLedger {
 public:
-  explicit FifoLedger(std::string name) : book_(std::move(name)) {}
+  explicit FifoLedger(std::string name, int64_t maxOutstanding = 1)
+      : book_(std::move(name)),
+        maxOutstanding_(std::max<int64_t>(1, maxOutstanding)) {
+    for (int64_t i = 0; i < maxOutstanding_; ++i)
+      freeSlots_.push(0); // every slot free at t=0
+  }
 
   llvm::StringRef name() const { return book_.name(); }
 
-  /// Earliest cycle a request declared at time t is served.
-  int64_t earliestStart(int64_t t) const { return std::max(t, freeAt_); }
+  int64_t maxOutstanding() const { return maxOutstanding_; }
 
-  /// Settle an exclusive span [start, start+span): advance free_at, book the
-  /// occupancy, return the service completion cycle.
+  /// Earliest cycle a request declared at time t is served: the earliest
+  /// freed slot, never earlier than t.
+  int64_t earliestStart(int64_t t) const {
+    return std::max(t, freeSlots_.top());
+  }
+
+  /// Settle an exclusive span [start, start+span) on the earliest freed
+  /// slot: that slot becomes free at start+span, the occupancy is booked,
+  /// and the service completion cycle is returned.
   int64_t book(int64_t start, int64_t span, llvm::StringRef owner) {
-    freeAt_ = std::max(freeAt_, start + span);
+    freeSlots_.pop();
+    freeSlots_.push(start + span);
     book_.book(start, start + span, owner);
     return start + span;
   }
@@ -170,7 +190,10 @@ public:
 
 private:
   OccupancyBook book_;
-  int64_t freeAt_ = 0;
+  // Min-heap of per-slot free cycles: top() is the earliest freed slot.
+  std::priority_queue<int64_t, std::vector<int64_t>, std::greater<int64_t>>
+      freeSlots_;
+  int64_t maxOutstanding_;
 };
 
 //===----------------------------------------------------------------------===//

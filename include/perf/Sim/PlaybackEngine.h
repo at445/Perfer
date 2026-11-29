@@ -69,8 +69,14 @@ struct PlaybackSpec {
     llvm::SmallVector<OpId, 4> preds;
     Quote quote;
   };
+  /// A fifo-ledger resource with its concurrency (1 = strict serialization;
+  /// N = N concurrent transaction slots, the DMA max_outstanding).
+  struct Fifo {
+    std::string name;
+    int64_t maxOutstanding = 1;
+  };
   llvm::SmallVector<Op, 8> ops;               // indexed by OpId
-  llvm::SmallVector<std::string, 8> fifo;     // fifo-ledger resource names
+  llvm::SmallVector<Fifo, 8> fifo;            // fifo-ledger resources
   llvm::SmallVector<std::string, 8> priority; // priority-ledger resource names
 };
 
