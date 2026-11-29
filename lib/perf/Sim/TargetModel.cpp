@@ -63,7 +63,7 @@ DmaConfig toDmaConfig(perf::DmaAttr a) {
       .writePorts = a.getWritePorts(),
       .fixedLatencyCycles = a.getFixedLatencyCycles(),
       .maxOutstanding = a.getMaxOutstanding(),
-      .burstBytes = a.getBurstBytes(),
+      .bytesPerBurst = a.getBytesPerBurst(),
   };
 }
 
@@ -262,7 +262,7 @@ void TargetModel::dump(llvm::raw_ostream &os) const {
          << ", write_ports=" << d.writePorts
          << ", fixed_latency=" << d.fixedLatencyCycles
          << ", max_outstanding=" << d.maxOutstanding
-         << ", burst=" << d.burstBytes << " B\n";
+         << ", bytes_per_burst=" << d.bytesPerBurst << " B\n";
     } else if (e.arrayConfig) {
       const auto &a = *e.arrayConfig;
       os << "    array: topology=" << a.topology << ", mesh=" << a.meshRows

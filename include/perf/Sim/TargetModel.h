@@ -31,7 +31,7 @@ struct DmaConfig {
   int64_t writePorts;
   int64_t fixedLatencyCycles;
   int64_t maxOutstanding;
-  int64_t burstBytes;
+  int64_t bytesPerBurst;
 
   // Transfer cycles need the channel bandwidth, supplied by the caller from
   // the dram link the engine's ports share.

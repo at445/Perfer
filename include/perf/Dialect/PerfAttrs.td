@@ -79,12 +79,13 @@ def Perf_LinkAttr : Perf_AttrDef<"Link"> {
   let description = [{
     Declares an internal contention resource (e.g. dram_bus, acc write port
     as a shared medium). Links may not be referenced by IR placement; they
-    appear only in the demands of an EstimatedTiming phase chain.
+    appear only in the demands of a Quote phase chain.
 
-    bytes_per_cycle is the per-channel transfer bandwidth: the simulator
-    derives transfer nominal (bytes / bandwidth) from it. How contention on
-    the channel resolves (fifo for dram_bus) is a fixed rule built into the
-    simulator, keyed off the link kind, not carried here.
+    bytes_per_cycle is the per-channel transfer bandwidth: the
+    simulator derives transfer nominal (bytes / bandwidth) from it. How
+    contention on the channel resolves (fifo for dram_bus) is a fixed
+    rule built into the simulator, keyed off the link kind, not carried
+    here.
   }];
   let parameters = (ins
     StringRefParameter<"resource kind">:$kind,
@@ -146,15 +147,15 @@ def Perf_DmaAttr : Perf_AttrDef<"Dma"> {
     Engine-intrinsic DMA parameters plus the engine's read/write port counts
     (which a json->target translation expands into the dma_read / dma_write
     executors). The transfer bandwidth is NOT carried here: it belongs to the
-    shared DRAM channel (the dram_bus link's bytes_per_cycle), the source of
-    DMA transfer nominal (fixed_latency_cycles + bytes / link bandwidth).
+    shared DRAM channel (the dram_bus link's bytes_per_cycle), the source
+    of DMA transfer nominal (fixed_latency_cycles + bytes / link bandwidth).
   }];
   let parameters = (ins
     "int64_t":$read_ports,
     "int64_t":$write_ports,
     "int64_t":$fixed_latency_cycles,
     "int64_t":$max_outstanding,
-    "int64_t":$burst_bytes
+    "int64_t":$bytes_per_burst
   );
   let assemblyFormat = "`<` struct(params) `>`";
 }

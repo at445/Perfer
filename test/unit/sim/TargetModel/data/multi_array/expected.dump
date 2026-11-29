@@ -14,13 +14,13 @@ executors:
     array: topology=systolic, mesh=16x16, tile=2x2, pe_latency=1, input_skew=true, inter_tile_pipelined=true, acc_read_scale=2, acc_read_act=1
   dma_read#0
     spaces: [spad, acc]
-    dma: read_ports=2, write_ports=0, fixed_latency=20, max_outstanding=8, burst=64 B
+    dma: read_ports=2, write_ports=0, fixed_latency=20, max_outstanding=8, bytes_per_burst=64 B
   dma_read#1
     spaces: [spad, acc]
-    dma: read_ports=2, write_ports=0, fixed_latency=20, max_outstanding=8, burst=64 B
+    dma: read_ports=2, write_ports=0, fixed_latency=20, max_outstanding=8, bytes_per_burst=64 B
   dma_write#0
     spaces: [spad, acc]
-    dma: read_ports=0, write_ports=2, fixed_latency=20, max_outstanding=8, burst=64 B
+    dma: read_ports=0, write_ports=2, fixed_latency=20, max_outstanding=8, bytes_per_burst=64 B
   dma_write#1
     spaces: [spad, acc]
-    dma: read_ports=0, write_ports=2, fixed_latency=20, max_outstanding=8, burst=64 B
+    dma: read_ports=0, write_ports=2, fixed_latency=20, max_outstanding=8, bytes_per_burst=64 B
