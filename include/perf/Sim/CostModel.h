@@ -1,10 +1,10 @@
 // CostModel.h - Per-op timing quotes: nominal windows + resource demands.
 //
-// Architecture doc section 4.6 / 3.2: a CostModel answers "which windows
-// this op passes through and which resource demands it raises" — never
-// "when it starts", and never aware of any queueing state. The Quote is a
-// pure function of (op instance, TargetModel): the target is injected at
-// construction (v0.4.1), so the only variable of evaluate() is the op.
+// A CostModel answers "which windows this op passes through and which
+// resource demands it raises" — never "when it starts", and never aware of
+// any queueing state. The Quote is a pure function of (op instance,
+// TargetModel): the target is injected at construction, so the only
+// variable of evaluate() is the op.
 //
 // The quote shape is the phase chain (v0.5): each Phase carries a nominal
 // window plus a list of Demands. Demand is a type hierarchy — the type
@@ -44,9 +44,9 @@ namespace perf {
 // OpInstance
 //===----------------------------------------------------------------------===//
 
-/// A dynamic execution instance of a static IR node (architecture doc
-/// section 4.3). The MVP handles straight-line code only, so one
-/// `Operation *` is one instance; the alias keeps the "static node vs
+/// A dynamic execution instance of a static IR node. The MVP handles
+/// straight-line code only, so one `Operation *` is one instance; the
+/// alias keeps the "static node vs
 /// runtime instance" distinction visible in signatures without paying for
 /// a wrapper type. When loop support lands, this becomes
 /// `struct OpInstance { Operation *op; IterationVector iterations; }` and
@@ -90,7 +90,10 @@ struct Demand {
          int64_t span)
       : resource(std::move(resource)), direction(dir), tag(std::move(tag)),
         span(span), kind(kind) {}
-  virtual ~Demand() = default;
+  // Out-of-line: the key function that anchors the vtable / typeinfo under
+  // -fno-rtti (an inline `= default` here would leave `typeinfo for Demand`
+  // undefined for translation units that construct a concrete Demand).
+  virtual ~Demand();
 
   /// A single-line, stable rendering of this demand for tests and dumps,
   /// e.g. `cycle dram_bus#0 read tag=bus span=32 role=dma_load`. The lead
@@ -107,6 +110,7 @@ struct BlockQueueDemand : Demand {
                    int64_t span)
       : Demand(Kind::BlockQueue, std::move(resource), dir, std::move(tag),
                span) {}
+  ~BlockQueueDemand() override; // key function (anchors vtable under -fno-rtti)
 
   static bool classof(const Demand *d) { return d->kind == Kind::BlockQueue; }
 };
@@ -117,6 +121,7 @@ struct BlockFollowDemand : Demand {
   BlockFollowDemand(std::string resource, std::string tag)
       : Demand(Kind::BlockFollow, std::move(resource), Direction::Read,
                std::move(tag), 0) {}
+  ~BlockFollowDemand() override; // key function (anchors vtable under -fno-rtti)
 
   static bool classof(const Demand *d) { return d->kind == Kind::BlockFollow; }
 };
@@ -173,8 +178,8 @@ struct Quote {
 //===----------------------------------------------------------------------===//
 
 /// Abstract per-op timing model. The target snapshot is injected at
-/// construction (architecture doc v0.4.1): within one simulation the config
-/// is immutable, and derived constants (bank splits, burst counts) are
+/// construction: within one simulation the config is immutable, and derived
+/// constants (bank splits, burst counts) are
 /// computed once here rather than per op. A CostModel must not hold any
 /// state that varies with simulation progress; evaluate() is a pure
 /// function of the op instance.
@@ -194,7 +199,7 @@ protected:
 // DmaCostModel
 //===----------------------------------------------------------------------===//
 
-/// Quotes dma_load / dma_store (architecture doc section 7.1):
+/// Quotes dma_load / dma_store:
 ///
 ///   Phase "issue":    nominal = fixed_latency_cycles, holding the channel
 ///                     controller (BlockQueue on the placement executor).
@@ -220,8 +225,8 @@ public:
 // SystolicOsCostModel
 //===----------------------------------------------------------------------===//
 
-/// Quotes array_init and systolic OS compute (architecture doc section
-/// 7.2), at SRAM row-request granularity.
+/// Quotes array_init and systolic OS compute, at SRAM row-request
+/// granularity.
 ///
 /// array_init, operandless (zero synthesis): a single "init" phase holding
 /// the array; the cycle count comes from a zero-writer CycleDemand on the

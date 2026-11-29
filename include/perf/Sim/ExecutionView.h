@@ -1,8 +1,8 @@
 // ExecutionView.h - Lightweight index over a verified MLIR module.
 //
-// Architecture doc section 4.2: MLIR already provides Operation, Value,
-// use-def, attributes and locations — there is no need to deep-copy a
-// StaticOp/ProgramModel. ExecutionView is only an index:
+// MLIR already provides Operation, Value, use-def, attributes and
+// locations — there is no need to deep-copy a StaticOp/ProgramModel.
+// ExecutionView is only an index:
 //
 //   - a stable integer OpId per executor op (event ordering, reports);
 //   - cached resource placement (avoid re-parsing the resource attr in

@@ -1,9 +1,8 @@
 // ScheduleView.h - Per-resource playback order for the replay engine.
 //
-// Architecture doc section 4.5: the simulator replays the compiler's order
-// and introduces no dynamic scheduling of its own. MVP uses the spec's
-// default rule (section 4.1): ops on the same in-order resource replay in
-// block program order. Explicit perf.schedule annotations are honored when
+// The simulator replays the compiler's order and introduces no dynamic
+// scheduling of its own. MVP uses the core spec default rule (section
+// 1.4): ops on the same in-order resource replay in block program order. Explicit perf.schedule annotations are honored when
 // present (R3 already guarantees they are a linear extension of the token
 // partial order).
 

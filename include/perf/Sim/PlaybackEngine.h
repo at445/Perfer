@@ -1,9 +1,9 @@
 // PlaybackEngine.h - Discrete-event replay of executor ops against ledgers.
 //
-// Architecture doc section 4.6 / 5.3 and the reference prototype
-// (perf-design/simulator.py): the engine replays the compiler's order and
-// introduces no scheduling of its own. Declaration is the only entry point;
-// the timeline cursor is the only place arbitration happens.
+// Core spec section 7.3 (simulation semantics): the engine replays the
+// compiler's order and introduces no scheduling of its own. Declaration is
+// the only entry point; the timeline cursor is the only place arbitration
+// happens.
 //
 //   - interleaved declaration at phase granularity: op ready -> declare its
 //     first phase; phase done -> declare the next; last phase done -> mark
@@ -33,15 +33,46 @@
 #include "perf/Sim/TargetModel.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 
 #include <cstdint>
 #include <memory>
 #include <queue>
+#include <string>
 #include <utility>
 
 namespace perf {
+
+/// Stable op identity string for report/stall keys: "op<id>".
+inline std::string opName(OpId id) { return "op" + std::to_string(id); }
+
+/// ResourceId -> ledger/queue name ("kind#index").
+inline std::string resourceName(const ResourceId &id) {
+  return id.first + "#" + std::to_string(id.second);
+}
+
+//===----------------------------------------------------------------------===//
+// PlaybackSpec
+//===----------------------------------------------------------------------===//
+
+/// Synthetic replay input, decoupled from MLIR. The engine loop needs only
+/// each op's placement, token predecessors and phase chain, plus the
+/// resource inventory. Production goes through the MLIR constructor; tests
+/// use this to feed hand-written phase chains (synthetic ops with no MLIR
+/// form), which is what makes the engine independently verifiable against a
+/// self-contained set of timing scenarios.
+struct PlaybackSpec {
+  struct Op {
+    ResourceId placement;
+    llvm::SmallVector<OpId, 4> preds;
+    Quote quote;
+  };
+  llvm::SmallVector<Op, 8> ops;               // indexed by OpId
+  llvm::SmallVector<std::string, 8> fifo;     // fifo-ledger resource names
+  llvm::SmallVector<std::string, 8> priority; // priority-ledger resource names
+};
 
 //===----------------------------------------------------------------------===//
 // SimReport
@@ -120,22 +151,29 @@ public:
 
 class PlaybackEngine {
 public:
-  /// Pre-builds every ledger from the target (executors -> fifo, links and
-  /// bank ports -> priority), caches the per-op Quote, and indexes the
-  /// per-resource playback queues. `view`, `schedule` and `deps` come from
-  /// the same verified module; `target` must outlive the engine.
+  /// Build from a verified MLIR module: pre-builds every ledger from the
+  /// target (executors -> fifo, links and bank ports -> priority), caches
+  /// each op's Quote, and indexes the per-resource playback queues. `view`,
+  /// `schedule` and `deps` come from the same verified module.
   PlaybackEngine(const TargetModel &target, const ExecutionView &view,
                  ScheduleView schedule, DependencyGraph deps);
+
+  /// Build from a synthetic spec (tests / tooling): ledgers come from the
+  /// spec's fifo/priority name lists, and the per-resource queue order is
+  /// the spec's program order. No MLIR involved.
+  explicit PlaybackEngine(PlaybackSpec spec);
 
   /// Replay everything; returns the assembled report.
   SimReport run();
 
   // ---- observability (report raw material) ----
-  uint64_t now() const { return now_; }
+  int64_t now() const { return now_; }
   const Losses &losses() const { return losses_; }
+  /// Allocate the next CycleRequest declaration sequence (tie-break).
+  uint32_t nextReqSeq() { return reqSeq_++; }
   int64_t occupancy(llvm::StringRef resource) const;
   int64_t startTime(OpId op) const;
-  int64_t doneTime(OpId op) const { return deps_.doneTime(op); }
+  int64_t doneTime(OpId op) const;
 
   FifoLedger *fifoLedger(llvm::StringRef name) const;
   PriorityLedger *priorityLedger(llvm::StringRef name) const;
@@ -155,27 +193,38 @@ public:
   void pumpDeclarations();
 
 private:
+  /// Shared body of both construction paths: fills the input data after the
+  /// ledgers are open.
+  void buildInput(llvm::SmallVector<ResourceId, 8> placement,
+                  llvm::SmallVector<llvm::SmallVector<OpId>, 8> preds,
+                  llvm::SmallVector<Quote, 8> quotes);
+
   llvm::SmallVector<std::pair<PriorityLedger *, CycleRequest *>, 8>
   currentWinners() const;
   void awaitNextEvent();
   void fastForward(
       llvm::ArrayRef<std::pair<PriorityLedger *, CycleRequest *>> winners);
 
-  const TargetModel &target_;
-  const ExecutionView &view_;
-  ScheduleView schedule_;
-  DependencyGraph deps_;
-
-  // Per-op Quote cache, indexed by OpId (= index into view.ops()).
+  // Per-op input, indexed by OpId.
+  llvm::SmallVector<ResourceId, 8> placement_;
+  llvm::SmallVector<llvm::SmallVector<OpId>, 8> preds_;
   llvm::SmallVector<Quote, 8> quotes_;
-  // Distinct placement resources (declaration queues), in first-seen order.
+
+  // Done tracking (the engine's own DependencyGraph state).
+  llvm::DenseMap<OpId, int64_t> doneTime_;
+  llvm::DenseSet<OpId> doneSet_;
+
+  // Distinct placement resources and their per-resource playback queues.
   llvm::SmallVector<ResourceId, 8> resources_;
+  llvm::StringMap<llvm::SmallVector<OpId>> queues_;
+  llvm::StringMap<std::size_t> headPtr_;
 
   llvm::StringMap<std::unique_ptr<FifoLedger>> fifo_;
   llvm::StringMap<std::unique_ptr<PriorityLedger>> prio_;
 
   Losses losses_;
-  uint64_t now_ = 0;
+  int64_t now_ = 0;
+  std::size_t doneCount_ = 0;
   llvm::DenseMap<OpId, int64_t> startTime_;
 
   // Runtime object store: owned here; ledgers/events hold non-owning pointers.

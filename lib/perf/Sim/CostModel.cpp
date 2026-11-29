@@ -35,6 +35,15 @@ llvm::StringRef directionName(Direction d) {
   return d == Direction::Read ? "read" : "write";
 }
 
+// Anchors Demand's vtable / typeinfo (the class's key function).
+Demand::~Demand() = default;
+
+// Key functions for the subclasses without an overridden str(): anchoring
+// them keeps their vtables strongly defined in this TU, so cross-TU
+// construction (e.g. tests) never references an undefined typeinfo.
+BlockQueueDemand::~BlockQueueDemand() = default;
+BlockFollowDemand::~BlockFollowDemand() = default;
+
 //===----------------------------------------------------------------------===//
 // Dump / str()
 //===----------------------------------------------------------------------===//
