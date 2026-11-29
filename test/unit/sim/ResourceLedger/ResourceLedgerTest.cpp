@@ -1,8 +1,8 @@
 // ResourceLedgerTest.cpp - Unit tests for FifoLedger and PriorityLedger.
 //
 // Pure component tests: the ledgers are exercised directly (no MLIR, no
-// fixtures). These mirror the reference prototype's basic-behavior and
-// occupancy-fidelity cases, isolated to the ledger layer:
+// fixtures). These cover the basic-behavior and occupancy-fidelity cases,
+// isolated to the ledger layer:
 //
 //   FifoLedger       free_at queueing + occupancy bookkeeping.
 //   PriorityLedger   (priority group, seq) arbitration, preemption

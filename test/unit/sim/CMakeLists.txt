@@ -3,6 +3,7 @@
 #   OpView/       op-level views (ExecutionView / DependencyGraph / ScheduleView)
 #   CostModel/    per-op timing quotes (DmaCostModel / SystolicOsCostModel)
 #   ResourceLedger/ occupancy ledgers (FifoLedger / PriorityLedger)
+#   (PlaybackEngine tests live under test/acceptance/7_replay_engine)
 add_subdirectory(TargetModel)
 add_subdirectory(OpView)
 add_subdirectory(CostModel)
