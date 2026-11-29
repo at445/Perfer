@@ -74,4 +74,5 @@ jobs:
         with:
           files: coverage.info
           flags: lib
+          token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
