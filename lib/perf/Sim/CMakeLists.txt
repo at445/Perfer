@@ -3,6 +3,8 @@ add_mlir_library(MLIRPerfSim
   DependencyGraph.cpp
   ExecutionView.cpp
   JsonConfig.cpp
+  PlaybackEngine.cpp
+  ResourceLedger.cpp
   ScheduleView.cpp
   TargetModel.cpp
 
