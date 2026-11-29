@@ -1,0 +1,34 @@
+{
+  "schema": "perfer.golden/v1",
+  "level": "simple_ops",
+  "workload": "single-tile OS matmul (mvin A -> mvin B -> preload_zeros -> compute_preloaded -> mvout C), DIM=16",
+  "provenance": {
+    "chipyard_commit": "157dd69e49b9866be2bf8db390ee78bc38cd4438",
+    "chipyard_version": "1.15.0",
+    "chipyard_config": "GemminiRocketConfig",
+    "gemmini_commit": "8c3f9923a44a2fe2c7930587be297d6d4f8c09ca",
+    "gemmini_rocc_tests_commit": "7c540b3adf1b86ad93d07f893abe3a73489b568e",
+    "firtool_version": "CIRCT firtool-1.75.0",
+    "verilator_version": "5.020",
+    "generated_at": "2026-11-29T11:27:11Z",
+    "note": "DRAM timing is chipyard's simplified DRAMSim2-backed model; DMA fixed latency absorbs it. Regenerate if the cost model or the target config changes."
+  },
+  "pipelined_run": {
+    "total_cycles": 269,
+    "counter_load_active_cycles": 48,
+    "counter_exe_active_cycles": 30,
+    "counter_rs_active_cycles": 211,
+    "functional_ok": true
+  },
+  "fenced_isolated_cycles": {
+    "mvin_A": 89,
+    "mvin_B": 97,
+    "preload_zeros": 33,
+    "compute_preloaded": 66,
+    "mvout_C": 78
+  },
+  "acceptance": {
+    "total_cycles_tolerance_pct": 3,
+    "per_op_alignment": "cycle-by-cycle against pipelined run + counter occupancy"
+  }
+}
