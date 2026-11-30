@@ -27,3 +27,14 @@ add_test(
 # RTL golden total_cycles=596; base-target replay = 592 (-0.67%).
 set_tests_properties(fixture_gemmini_ops_a2_multitile PROPERTIES
   PASS_REGULAR_EXPRESSION "total_cycles: 592")
+
+# A3: double-buffered 2-tile pipeline (overlap), with prior.
+add_test(
+  NAME fixture_gemmini_ops_a3_doublebuffer
+  COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/a3_doublebuffer/input.mlir
+               --target=${GEMMINI_TARGET}
+               --prior=${CMAKE_CURRENT_SOURCE_DIR}/a3_doublebuffer/prior.mlir
+)
+# RTL golden total_cycles=374; calibrated replay = 374 (0.00%).
+set_tests_properties(fixture_gemmini_ops_a3_doublebuffer PROPERTIES
+  PASS_REGULAR_EXPRESSION "total_cycles: 374")

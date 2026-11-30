@@ -14,6 +14,7 @@ all loops are hand-unrolled). All cases share the same hardware target
 | 8_gemmini_simple | single tile 16×16×32 | 269 | 270 | +0.37% | fixed_latency=38 |
 | a1_kchain | K-chain 16×16×64 (4 slices) | 562 | 563 | +0.18% | + extra_fill=30 |
 | a2_multitile | 4 tiles 32×32×16 (bank pressure) | 596 | 592 | -0.67% | none (base target) |
+| a3_doublebuffer | 2-tile double buffer (overlap) | 374 | 374 | 0.00% | + extra_writeback=18 |
 
 ## A1: K-accumulation chain
 
@@ -72,7 +73,29 @@ bank-port contention a single tile never sees.
   %s10 → %s11`). The four Gemmini `mvout`s are actually issued independently;
   the serialization is an artifact of R4's same-buffer rule, not of the
   hardware. The store tail dominates the end of the timeline either way.
+## A3: double-buffered 2-tile pipeline (overlap)
 
+`a3_doublebuffer/` runs two independent tiles with the tile-1 DMA loads issued
+**without** depending on tile-0's compute, so `load(t1)` overlaps `compute(t0)`
+in hardware. This is the first anchor with real cross-resource overlap and
+bubbles — the thing the Complex-ops level is about, exercised here in
+straight-line IR.
+
+### What it revealed
+
+- **The overlap model is structurally correct.** Expressing the tile-1 loads as
+  depending only on `%free` (not on `%c0t`) makes the replay overlap them with
+  compute0 for free: the loads start at cycle 0 in parallel with the array work.
+  No special casing needed — token independence is the whole mechanism.
+- **But the model is optimistic about cross-resource bubbles.** Base target
+  lands at 356 vs golden 374 (-4.8%, outside the ±3% Simple-ops line). The gap:
+  a compute's writeback contends with the concurrent tile-1 DMA fills for
+  accumulator bank ports, and the cost model does not price that contention
+  during overlap. `extra_writeback_cycles=18` absorbs it (374, +0.00%).
+- **This is the first genuinely cross-resource correction** — unlike A1's
+  extra_fill (a per-op fixed cost) or the global DMA latency, A3's correction
+  only exists because two resources are active at once. It is the small-scale
+  preview of the Complex-ops bubble problem.
 ## Reproducing
 
 ```bash
