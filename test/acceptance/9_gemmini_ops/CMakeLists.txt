@@ -17,3 +17,13 @@ add_test(
 # RTL golden total_cycles=562; calibrated replay = 563 (+0.18%).
 set_tests_properties(fixture_gemmini_ops_a1_kchain PROPERTIES
   PASS_REGULAR_EXPRESSION "total_cycles: 563")
+
+# A2: multi-tile (4 output tiles), bank pressure, base target (no prior).
+add_test(
+  NAME fixture_gemmini_ops_a2_multitile
+  COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/a2_multitile/input.mlir
+               --target=${GEMMINI_TARGET}
+)
+# RTL golden total_cycles=596; base-target replay = 592 (-0.67%).
+set_tests_properties(fixture_gemmini_ops_a2_multitile PROPERTIES
+  PASS_REGULAR_EXPRESSION "total_cycles: 592")

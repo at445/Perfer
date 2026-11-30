@@ -1,0 +1,31 @@
+{
+  "schema": "perfer.golden/v1",
+  "level": "simple_ops",
+  "workload": "A2 multi-tile straight-line matmul (bank pressure): out[32x32] = A[32x16]*B[16x32] as 4 independent 16x16 output tiles, one compute_preloaded each (k=16, writeback), no K-chain. Exercises 4-bank scratchpad contention across tiles.",
+  "provenance": {
+    "chipyard_commit": "157dd69e49b9866be2bf8db390ee78bc38cd4438",
+    "chipyard_version": "1.15.0",
+    "chipyard_config": "GemminiRocketConfig",
+    "gemmini_commit": "8c3f9923a44a2fe2c7930587be297d6d4f8c09ca",
+    "gemmini_rocc_tests_commit": "7c540b3adf1b86ad93d07f893abe3a73489b568e",
+    "firtool_version": "CIRCT firtool-1.75.0",
+    "verilator_version": "5.020",
+    "generated_at": "2026-12-01T05:45:00Z",
+    "note": "Pipelined run functional-verified. DRAM timing is chipyard's simplified DRAMSim2-backed model."
+  },
+  "pipelined_run": {
+    "total_cycles": 596,
+    "counter_load_active_cycles": 80,
+    "counter_exe_active_cycles": 150,
+    "counter_rs_active_cycles": 495,
+    "functional_ok": true
+  },
+  "calibration": {
+    "extra_fill_cycles": 0,
+    "note": "No prior needed: the base gemmini16_os target (fixed_latency=38) replays A2 at 592 vs golden 596 (-0.67%), within tolerance. Unlike the A1 K-chain, every compute here writes back, so the writeback phase covers the per-compute fixed cost that A1 had to add via extra_fill. The A1 correction is specific to writeback=false intermediate computes."
+  },
+  "acceptance": {
+    "total_cycles_tolerance_pct": 3,
+    "per_op_alignment": "total cycles only at this level"
+  }
+}

@@ -13,6 +13,7 @@ all loops are hand-unrolled). All cases share the same hardware target
 |---|---|---|---|---|---|
 | 8_gemmini_simple | single tile 16×16×32 | 269 | 270 | +0.37% | fixed_latency=38 |
 | a1_kchain | K-chain 16×16×64 (4 slices) | 562 | 563 | +0.18% | + extra_fill=30 |
+| a2_multitile | 4 tiles 32×32×16 (bank pressure) | 596 | 592 | -0.67% | none (base target) |
 
 ## A1: K-accumulation chain
 
@@ -48,6 +49,29 @@ gets the right total without resolving where each cycle physically goes.
 That is acceptable for the Simple-ops total-cycle target but is exactly the
 kind of approximation the Complex-ops level (overlap/bubbles) must do better
 on. See `a1_kchain/golden.json` for provenance and the calibration note.
+
+## A2: multi-tile (bank pressure)
+
+`a2_multitile/` computes out[32×32] = A[32×16]·B[16×32] as four independent
+16×16 output tiles, one `compute_preloaded` (k=16, writeback) each — no
+K-chain, so the fenced probe stays functional. The four tiles' DMA fills and
+array reads share the 4-bank scratchpad (low interleave), producing the
+bank-port contention a single tile never sees.
+
+### What it revealed
+
+- **No calibration needed.** The base `gemmini16_os` target (fixed_latency=38
+  alone, the same one the single tile uses) replays A2 at 592 vs golden 596
+  (-0.67%). The A1 `extra_fill=30` correction is **specific to writeback=false
+  intermediate computes** in a K-chain; here every compute writes back, and the
+  writeback phase covers the per-compute fixed cost that A1 had to add
+  explicitly. This cleanly separates the two corrections: DMA latency is global,
+  the fill overhead is K-chain-specific.
+- **R4 forces store ordering.** The four `dma_store`s write disjoint regions of
+  one DRAM memref, so the IR serializes them with a token chain (`%s00 → %s01 →
+  %s10 → %s11`). The four Gemmini `mvout`s are actually issued independently;
+  the serialization is an artifact of R4's same-buffer rule, not of the
+  hardware. The store tail dominates the end of the timeline either way.
 
 ## Reproducing
 
