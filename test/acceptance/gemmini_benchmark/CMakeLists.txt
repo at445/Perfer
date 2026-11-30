@@ -12,7 +12,7 @@
 #   a5_preload_bias/    preload-with-bias (blocked by an R6 gap; negative test)
 # ---------------------------------------------------------------------------
 
-set(GEMMINI_TARGET ${CMAKE_CURRENT_SOURCE_DIR}/a1_single_tile/target.mlir)
+set(GEMMINI_TARGET ${CMAKE_CURRENT_SOURCE_DIR}/target.mlir)
 
 # --- a1_single_tile: calibration anchor ------------------------------------
 # (explicit add_test, not add_perf_fixture_test: the shared target lives in

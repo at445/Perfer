@@ -19,7 +19,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$ROOT/../../.." && pwd)"          # repo root
 PERF="${PERF:-$REPO/build/tools/perf/perf}"
 REPS="${REPS:-50}"
-TARGET="$ROOT/a1_single_tile/target.mlir"
+TARGET="$ROOT/target.mlir"
 
 command -v jq >/dev/null || { echo "ERROR: jq required" >&2; exit 2; }
 [ -x "$PERF" ] || { echo "ERROR: perf binary not found: $PERF" >&2; exit 2; }

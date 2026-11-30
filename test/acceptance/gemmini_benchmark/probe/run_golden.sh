@@ -18,7 +18,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-FIXTURE_DIR="$(dirname "$HERE")"
+FIXTURE_DIR="$(dirname "$HERE")/a1_single_tile"
 CHIPYARD_DIR="${CHIPYARD_DIR:-$HOME/chipyard}"
 RISCV_BIN="${RISCV_BIN:-$HOME/tools/riscv-bin}"
 

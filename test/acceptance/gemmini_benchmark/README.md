@@ -3,8 +3,8 @@
 All Gemmini RTL calibration anchors live here, flat, one directory per
 workload. Each `aN_*` case replays a hand-unrolled Perf IR against an RTL
 golden record committed alongside it, sharing one hardware target
-(`a1_single_tile/target.mlir`, the `#perf.target` projection of Gemmini's
-default config: DIM=16 OS, 256 KiB spad / 4 banks, 64 KiB acc, 16 B/cyc DRAM).
+(`target.mlir` here, the `#perf.target` projection of Gemmini's default
+config: DIM=16 OS, 256 KiB spad / 4 banks, 64 KiB acc, 16 B/cyc DRAM).
 
 Ground truth: chipyard 1.15.0 / GemminiRocketConfig / Verilator 5.020 /
 firtool-1.75.0. Loops are hand-unrolled (steady-state loop fast-forwarding is
@@ -36,9 +36,8 @@ BENCH_OUT=test/acceptance/gemmini_benchmark/BENCHMARK.md \
 Establishes the base target: the systolic compute stream (66 cycles) matches
 RTL **exactly, with no correction**; only `fixed_latency_cycles=38` is
 calibrated (it absorbs DMA TLB/DRAM-model + RoCC host-issue overhead, see
-assumptions in `a1_single_tile/golden.json`). `a1_single_tile/probe/` holds the
-self-contained evidence chain (probe source, one-command `run_golden.sh`, and
-`check_golden.sh`).
+assumptions in `a1_single_tile/golden.json`). The shared `target.mlir` lives
+at this directory's top level; the probe/evidence chain is in `probe/`.
 
 ### a2_kchain — K-accumulation chain
 

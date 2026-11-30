@@ -15,14 +15,14 @@ CSRC   := $(COMMON)/syscalls.c
 ASRC   := $(COMMON)/crt.S
 
 .PHONY: all
-all: perfer_probe_a4.riscv perfer_probe_a4_fenced.riscv
+all: perfer_probe_a5_preload_bias.riscv perfer_probe_a5_preload_bias_fenced.riscv
 
-perfer_probe_a4.riscv: perfer_probe_a4.c $(STUB) $(CSRC) $(ASRC)
+perfer_probe_a5_preload_bias.riscv: perfer_probe_a5_preload_bias.c $(STUB) $(CSRC) $(ASRC)
 	$(CC) $(CFLAGS) $^ -lm -lgcc -o $@
 
-perfer_probe_a4_fenced.riscv: perfer_probe_a4.c $(STUB) $(CSRC) $(ASRC)
+perfer_probe_a5_preload_bias_fenced.riscv: perfer_probe_a5_preload_bias.c $(STUB) $(CSRC) $(ASRC)
 	$(CC) $(CFLAGS) -DFENCED=1 $^ -lm -lgcc -o $@
 
 .PHONY: clean
 clean:
-	rm -f perfer_probe_a4.riscv perfer_probe_a4_fenced.riscv
+	rm -f perfer_probe_a5_preload_bias.riscv perfer_probe_a5_preload_bias_fenced.riscv

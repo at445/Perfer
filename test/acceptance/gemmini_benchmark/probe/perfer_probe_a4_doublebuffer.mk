@@ -1,4 +1,4 @@
-# Standalone baremetal build for the Perfer A2 (multi-tile) probe.
+# Standalone baremetal build for the Perfer A3 (double-buffer) probe.
 TOP      := $(abspath ..)
 COMMON   := $(TOP)/riscv-tests/benchmarks/common
 CC       := riscv64-unknown-elf-gcc
@@ -15,14 +15,11 @@ CSRC   := $(COMMON)/syscalls.c
 ASRC   := $(COMMON)/crt.S
 
 .PHONY: all
-all: perfer_probe_a2.riscv perfer_probe_a2_fenced.riscv
+all: perfer_probe_a4_doublebuffer.riscv
 
-perfer_probe_a2.riscv: perfer_probe_a2.c $(STUB) $(CSRC) $(ASRC)
+perfer_probe_a4_doublebuffer.riscv: perfer_probe_a4_doublebuffer.c $(STUB) $(CSRC) $(ASRC)
 	$(CC) $(CFLAGS) $^ -lm -lgcc -o $@
-
-perfer_probe_a2_fenced.riscv: perfer_probe_a2.c $(STUB) $(CSRC) $(ASRC)
-	$(CC) $(CFLAGS) -DFENCED=1 $^ -lm -lgcc -o $@
 
 .PHONY: clean
 clean:
-	rm -f perfer_probe_a2.riscv perfer_probe_a2_fenced.riscv
+	rm -f perfer_probe_a4_doublebuffer.riscv
