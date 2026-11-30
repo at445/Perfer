@@ -28,11 +28,15 @@ void openBankPorts(const SRAMConfig &space,
 }
 
 /// A BlockQueue demand settled at declaration: (served cycle, resource, span)
-/// held by the phase builder between raiseActual and build.
+/// held by the phase builder between raiseActual and build. `countsForCompletion`
+/// is false for the host-issue channel: issuing runs beside execution, so the
+/// slot delays the op's start (and books the channel) but never extends its
+/// completion window.
 struct QueuedItem {
   int64_t served;
   std::string resource;
   int64_t span;
+  bool countsForCompletion = true;
 };
 
 /// Demand landing strategy (core spec 5.3): the immutable hand-over data
@@ -105,11 +109,30 @@ class CycleStrategy : public DemandStrategy {
   }
 };
 
+/// Host issue (global serial issue channel): the op's start is raised to the
+/// host fifo's earliest free cycle, and the issue slot is booked so the next
+/// instruction queues behind it. Crucially the slot is NOT pushed to `queued`,
+/// so it does not extend the op's completion window — the host issues the next
+/// instruction while this one is still executing. The cost appears only when
+/// the host is the bottleneck (issue stall), otherwise it is hidden.
+class HostIssueStrategy : public DemandStrategy {
+  int64_t raiseActual(PlaybackEngine &eng, const Demand &dm, int64_t windowStart,
+                      llvm::SmallVectorImpl<QueuedItem> &queued) const override {
+    auto *fifo = eng.fifoLedger(dm.resource);
+    const int64_t served = fifo->earliestStart(windowStart);
+    // Book the channel like a queue (so the next instruction queues behind and
+    // the wait is attributed), but flag it out of the completion window.
+    queued.push_back({served, dm.resource, dm.span, /*countsForCompletion=*/false});
+    return served;
+  }
+};
+
 /// Dispatch a Demand to its stateless strategy by Kind.
 const DemandStrategy &strategyFor(const Demand &dm) {
   static const BlockQueueStrategy blockQueue;
   static const BlockFollowStrategy blockFollow;
   static const CycleStrategy cycle;
+  static const HostIssueStrategy hostIssue;
   switch (dm.kind) {
   case Demand::Kind::BlockQueue:
     return blockQueue;
@@ -117,6 +140,8 @@ const DemandStrategy &strategyFor(const Demand &dm) {
     return blockFollow;
   case Demand::Kind::Cycle:
     return cycle;
+  case Demand::Kind::HostIssue:
+    return hostIssue;
   }
   llvm_unreachable("unknown demand kind");
 }
@@ -132,6 +157,11 @@ PlaybackEngine::PlaybackEngine(const TargetModel &target,
     const int64_t slots = ex.dma ? ex.dma->maxOutstanding : 1;
     fifo_[ex.name()] = std::make_unique<FifoLedger>(ex.name(), slots);
   }
+  // The host issue channel: a single serial resource shared by every RoCC
+  // instruction. Only materialized when the calibration enables it, so a
+  // target without host_issue_cycles behaves exactly as before.
+  if (target.getPriorAttr().getCalibration().getHostIssueCycles() > 0)
+    fifo_["host#0"] = std::make_unique<FifoLedger>("host#0", 1);
   for (const auto &ln : target.links())
     prio_[ln.name()] = std::make_unique<PriorityLedger>(ln.name(), losses_);
   for (const auto &space : target.memSpaces())
@@ -274,9 +304,12 @@ void PlaybackEngine::declarePhase(OpId op, int idx, int64_t windowStart) {
   }
 
   // Stage 3 — completion lower bound: nominal + BlockQueue completion bounds.
+  // Host-issue slots (countsForCompletion=false) delay the start and book the
+  // channel, but issuing runs beside execution so they never extend completion.
   int64_t completion = std::max(windowStart, actualStart + phase.nominalWindow);
   for (const QueuedItem &q : queued)
-    completion = std::max(completion, q.served + q.span);
+    if (q.countsForCompletion)
+      completion = std::max(completion, q.served + q.span);
 
   // Build the instance: book queued items (queue-wait loss + exclusive span),
   // then place every demand (BlockFollow backfill targets, Cycle requests).
