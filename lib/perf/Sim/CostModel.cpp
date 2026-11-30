@@ -43,6 +43,7 @@ Demand::~Demand() = default;
 // construction (e.g. tests) never references an undefined typeinfo.
 BlockQueueDemand::~BlockQueueDemand() = default;
 BlockFollowDemand::~BlockFollowDemand() = default;
+HostIssueDemand::~HostIssueDemand() = default;
 
 //===----------------------------------------------------------------------===//
 // Dump / str()
@@ -252,7 +253,22 @@ DmaCostModel::evaluate(OpInstance op) const {
   const std::string channel =
       placement.first + "#" + std::to_string(placement.second);
 
+  const auto calib = target_.getPriorAttr().getCalibration();
+
   Quote est;
+  // Host issue: every RoCC instruction is issued serially by the host core,
+  // so it first occupies the shared host issue channel for
+  // host_issue_cycles. This is what makes a long straight-line sequence's
+  // later instructions start later than their token-ready cycle.
+  if (calib.getHostIssueCycles() > 0) {
+    Phase host;
+    host.name = "host";
+    host.nominalWindow = 0; // issue cost is not part of the completion window
+    host.demands.push_back(std::make_unique<HostIssueDemand>(
+        "host#0", calib.getHostIssueCycles()));
+    est.phases.push_back(std::move(host));
+  }
+
   Phase issue;
   issue.name = "issue";
   issue.nominalWindow = dma->fixedLatencyCycles;
@@ -299,6 +315,15 @@ SystolicOsCostModel::evalArrayInit(ArrayInitOp op) const {
   const auto calib = target_.getPriorAttr().getCalibration();
 
   Quote est;
+  if (calib.getHostIssueCycles() > 0) {
+    Phase host;
+    host.name = "host";
+    host.nominalWindow = 0; // issue cost is not part of the completion window
+    host.demands.push_back(std::make_unique<HostIssueDemand>(
+        "host#0", calib.getHostIssueCycles()));
+    est.phases.push_back(std::move(host));
+  }
+
   Phase init;
   init.name = "init";
   init.demands.push_back(
@@ -396,6 +421,15 @@ SystolicOsCostModel::evalCompute(ComputeOp op) const {
   };
 
   Quote est;
+  if (calib.getHostIssueCycles() > 0) {
+    Phase host;
+    host.name = "host";
+    host.nominalWindow = 0; // issue cost is not part of the completion window
+    host.demands.push_back(std::make_unique<HostIssueDemand>(
+        "host#0", calib.getHostIssueCycles()));
+    est.phases.push_back(std::move(host));
+  }
+
   Phase input;
   input.name = "input";
   input.demands.push_back(

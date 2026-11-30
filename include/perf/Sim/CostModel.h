@@ -78,7 +78,7 @@ llvm::StringRef directionName(Direction d);
 /// attribution (e.g. "A", "B", "C"). `kind` is the llvm casting
 /// discriminator; the settlement path is keyed off the concrete type.
 struct Demand {
-  enum class Kind { BlockQueue, BlockFollow, Cycle };
+  enum class Kind { BlockQueue, BlockFollow, Cycle, HostIssue };
 
   std::string resource;
   Direction direction = Direction::Read;
@@ -124,6 +124,21 @@ struct BlockFollowDemand : Demand {
   ~BlockFollowDemand() override; // key function (anchors vtable under -fno-rtti)
 
   static bool classof(const Demand *d) { return d->kind == Kind::BlockFollow; }
+};
+
+/// Host issue: a global serial channel every RoCC instruction must be issued
+/// through. Unlike BlockQueue, the issue cost is NOT part of the op's
+/// completion window — the host issues the next instruction while the
+/// previous one is still executing, so the cost only ever shows up as a
+/// *start* delay for an instruction whose token/resource is ready before the
+/// host gets to it (an issue stall); otherwise it is hidden by the pipeline.
+struct HostIssueDemand : Demand {
+  HostIssueDemand(std::string resource, int64_t span)
+      : Demand(Kind::HostIssue, std::move(resource), Direction::Read, "issue",
+               span) {}
+  ~HostIssueDemand() override; // key function (anchors vtable under -fno-rtti)
+
+  static bool classof(const Demand *d) { return d->kind == Kind::HostIssue; }
 };
 
 /// Cycle-by-cycle priority contention on a bank port or the shared
