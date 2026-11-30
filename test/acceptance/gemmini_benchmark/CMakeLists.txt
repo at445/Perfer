@@ -75,14 +75,15 @@ add_test(
 set_tests_properties(fixture_gemmini_a4_doublebuffer PROPERTIES
   PASS_REGULAR_EXPRESSION "total_cycles: 374")
 
-# --- a5_preload_bias (BLOCKED by R6; negative test pins the gap) ------------
-# Passes only while R6 still rejects a first-use operand-form array_init. When
-# R6 is fixed for independent-bias preloads, this FAILS — the signal to add the
-# real replay assertion against the captured golden (total_cycles=326).
+# --- a5_preload_bias -------------------------------------------------------
+# Enabled by the R6 first-use-bias fix: an operand-form array_init whose only
+# same-array compute is a downstream consumer is now legal. RTL golden 326;
+# calibrated replay (extra_preload=32) = 326 (0.00%).
 add_test(
-  NAME fixture_gemmini_a5_blocked_by_r6
+  NAME fixture_gemmini_a5_preload_bias
   COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/a5_preload_bias/input.mlir
                --target=${GEMMINI_TARGET}
+               --prior=${CMAKE_CURRENT_SOURCE_DIR}/a5_preload_bias/prior.mlir
 )
-set_tests_properties(fixture_gemmini_a5_blocked_by_r6 PROPERTIES
-  WILL_FAIL TRUE)
+set_tests_properties(fixture_gemmini_a5_preload_bias PROPERTIES
+  PASS_REGULAR_EXPRESSION "total_cycles: 326")

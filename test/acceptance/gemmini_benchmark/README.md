@@ -18,7 +18,7 @@ not yet supported).
 | a2_kchain | K-chain 16×16×64 (4 slices) | 562 | 563 | +0.18% | + extra_fill=30 |
 | a3_multitile | 4 tiles 32×32×16 (bank pressure) | 596 | 592 | -0.67% | none (base target) |
 | a4_doublebuffer | 2-tile double buffer (overlap) | 374 | 374 | 0.00% | + extra_writeback=18 |
-| a5_preload_bias | preload with bias operand | 326 | **blocked** | — | R6 expressiveness gap |
+| a5_preload_bias | preload with bias operand | 326 | 326 | 0.00% | + extra_preload=32 |
 
 The aggregated, regenerated report (with replay timing and speedup vs RTL) is
 [BENCHMARK.md](BENCHMARK.md); regenerate with:
@@ -67,15 +67,18 @@ a compute's writeback contends with concurrent fills for acc bank ports.
 `extra_writeback=18` absorbs it — the first genuinely cross-resource
 correction, a small preview of the Complex-ops bubble problem.
 
-### a5_preload_bias — preload with bias (BLOCKED)
+### a5_preload_bias — preload with bias
 
-out = A·B + D, where `preload(D, C)` reads a bias tile into the PEs. RTL truth
-captured (326, functional-verified) but **not replayable**: R6 rejects a
-first-use operand-form `array_init` (it requires a writeback-producing compute
-earlier on the token chain, though spec §148 allows a bias operand). Pinned by
-the negative test `fixture_gemmini_a5_blocked_by_r6`, which fails the day R6 is
-fixed — the signal to add the real replay assertion. See
-`a5_preload_bias/golden.json` → `blocking_gap`.
+out = A·B + D, where `preload(D, C)` reads a bias tile into the PEs
+(operand-form `array_init`). This case **drove an R6 verifier fix**: R6 used to
+reject any operand-form `array_init` that lacked a writeback-producing compute
+ordered before it, which wrongly blocked first-use bias preloads (spec §148
+explicitly allows a bias operand). R6 now only flags a genuinely *unordered*
+compute — one that neither precedes the init nor consumes its fresh PE state
+downstream — so a bias preload feeding its own compute is legal, while true
+WAR violations are still caught (the `violations` fixture stays red). The
+captured RTL golden (326) then calibrated with `extra_preload=32` (the
+bias-read path costs more than zero-fill) to 0.00%.
 
 ## Calibration parameters (orthogonal by mechanism)
 
@@ -84,6 +87,7 @@ fixed — the signal to add the real replay assertion. See
 | fixed_latency=38 | global | DMA TLB + DRAM-model + RoCC host-issue latency |
 | extra_fill=30 | a2 only | per-compute fixed cost when writeback=false |
 | extra_writeback=18 | a4 only | writeback vs concurrent-load acc-port contention |
+| extra_preload=32 | a5 only | spad bias read + PE pour for operand-form array_init |
 
 ## Assumptions
 

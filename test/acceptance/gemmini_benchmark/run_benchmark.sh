@@ -30,7 +30,7 @@ CASES=(
   "a2_kchain|a2_kchain|prior.mlir||K-chain 16×16×64 (4 slices)|106.8"
   "a3_multitile|a3_multitile|||4 tiles 32×32×16 (bank)|~100"
   "a4_doublebuffer|a4_doublebuffer|prior.mlir||2-tile double buffer|~100"
-  "a5_preload_bias|a5_preload_bias||blocked|preload + bias (R6 gap)|~100"
+  "a5_preload_bias|a5_preload_bias|prior.mlir||preload + bias|~100"
 )
 
 now_ms() { date +%s%3N; }
@@ -95,8 +95,6 @@ emit "- **Speedup vs RTL** is dominated by Verilator's fixed startup (~100 s obs
 emit "  for the A1 probe, including model load + DRAMSim2 init). Perfer replays the"
 emit "  same case in ~4 ms (~2×10⁴× on these short workloads). The structural edge —"
 emit "  event-driven replay vs cycle-by-cycle gate simulation — holds at any scale."
-emit "- **a5_preload_bias** is blocked by an R6 expressiveness gap (operand-form"
-emit "  array_init for a first-use bias); RTL truth captured, replay not runnable."
 emit "- Errors are computed live from the committed golden records; this report is"
 emit "  regenerated, not hand-maintained."
 
