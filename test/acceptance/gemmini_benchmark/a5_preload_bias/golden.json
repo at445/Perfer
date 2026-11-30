@@ -1,0 +1,36 @@
+{
+  "schema": "perfer.golden/v1",
+  "level": "simple_ops",
+  "workload": "A5 preload with operand (bias read): out[16x16] = A*B + D, where preload(D, C) reads a bias tile from spad into the PEs instead of synthesizing zeros.",
+  "provenance": {
+    "chipyard_commit": "157dd69e49b9866be2bf8db390ee78bc38cd4438",
+    "chipyard_version": "1.15.0",
+    "chipyard_config": "GemminiRocketConfig",
+    "gemmini_commit": "8c3f9923a44a2fe2c7930587be297d6d4f8c09ca",
+    "gemmini_rocc_tests_commit": "7c540b3adf1b86ad93d07f893abe3a73489b568e",
+    "firtool_version": "CIRCT firtool-1.75.0",
+    "verilator_version": "5.020",
+    "generated_at": "2026-12-01T05:55:00Z",
+    "note": "Pipelined run, functional-verified. DRAM timing is chipyard's simplified DRAMSim2-backed model."
+  },
+  "pipelined_run": {
+    "total_cycles": 326,
+    "counter_load_active_cycles": 70,
+    "counter_exe_active_cycles": 46,
+    "counter_rs_active_cycles": 268,
+    "functional_ok": true
+  },
+  "calibration": {
+    "extra_preload_cycles": 32,
+    "note": "Reading a bias tile from spad into the PEs (operand-form array_init) costs more than the zero-fill path; the base target under-reports it (294 vs 326) and extra_preload_cycles=32 covers the bias-read path."
+  },
+  "r6_fix": {
+    "summary": "This case was previously blocked: R6 rejected a first-use operand-form array_init. The verifier was fixed to only flag genuinely unordered computes — a first-use bias preload (whose only same-array compute is a downstream consumer of the init's fresh PE state) is now legal.",
+    "before": "R6: array_init reads old partial sums ... but no compute on that array is ordered before it",
+    "after": "replays cleanly; calibrated total matches RTL golden"
+  },
+  "acceptance": {
+    "total_cycles_tolerance_pct": 3,
+    "per_op_alignment": "total cycles only at this level"
+  }
+}

@@ -70,6 +70,29 @@ Operation *peStateSource(Operation *op, StringRef arrayKind, int64_t arrayIndex,
   return nullptr;
 }
 
+/// Is `ancestor`'s result token reachable from `op` along the token chain,
+/// i.e. is `ancestor` ordered before `op`? Used to tell whether a compute is a
+/// downstream consumer of an init's freshly-established PE state.
+bool isTokenAncestor(Operation *ancestor, Operation *op,
+                     const DenseMap<Value, Operation *> &tokenProducer) {
+  SmallVector<Value> worklist;
+  collectTokenDeps(op, worklist);
+  DenseSet<Value> visited;
+  while (!worklist.empty()) {
+    Value tok = worklist.pop_back_val();
+    if (!visited.insert(tok).second)
+      continue;
+    auto it = tokenProducer.find(tok);
+    if (it == tokenProducer.end())
+      continue; // token.init / block arg: chain source
+    Operation *producer = it->second;
+    if (producer == ancestor)
+      return true;
+    collectTokenDeps(producer, worklist);
+  }
+  return false;
+}
+
 } // namespace
 
 llvm::LogicalResult verifyArrayState(ModuleOp module) {
@@ -102,6 +125,14 @@ llvm::LogicalResult verifyArrayState(ModuleOp module) {
   // region's producer must be ordered before this init via the token
   // chain. A writeback-producing compute that is NOT ordered before the
   // init is a violation.
+  //
+  // But the operand may also be an independent *bias* (spec §148: "partial
+  // sums OR a bias"). A bias preload does not read any prior tile's PE state,
+  // so it needs no preceding compute — the WAR hazard only exists when there
+  // IS earlier PE state on this array that the init could clobber. We therefore
+  // only flag an init when some compute exists on the array but is NOT ordered
+  // before it; a first-use bias preload (no compute anywhere on the array) is
+  // legal.
   module.walk([&](ArrayInitOp init) {
     if (!init.getDst())
       return; // zero-fill form: no SRAM read, no WAR hazard
@@ -122,12 +153,29 @@ llvm::LogicalResult verifyArrayState(ModuleOp module) {
       return;
     }
 
-    // No compute on this array is reachable before the init: the partial
-    // sums it claims to read have no producer in the token order.
+    // No compute is reachable before this init along the token chain. The WAR
+    // hazard is only real if some compute on this array is *unordered* w.r.t.
+    // the init — i.e. it neither precedes the init (already ruled out by
+    // peStateSource) nor consumes the init's fresh PE state downstream. A
+    // compute that is a token descendant of the init reads the state the init
+    // just wrote, which is fine (e.g. a first-use bias preload feeding the
+    // very compute that consumes it). Flag only genuinely unordered computes.
+    bool hasUnorderedCompute = false;
+    module.walk([&](ComputeOp compute) {
+      if (compute.getResource().getKind() != kind ||
+          compute.getResource().getIndex() != index)
+        return;
+      if (isTokenAncestor(init, compute, tokenProducer))
+        return; // compute is downstream of this init — it reads our state
+      hasUnorderedCompute = true;
+    });
+    if (!hasUnorderedCompute)
+      return; // first use / bias preload: no clobberable PE state
+
     failed = true;
     init.emitError()
-        << "R6: array_init reads old partial sums from '" << kind << "#"
-        << index << "' but no compute on that array is ordered before it "
+        << "R6: array_init reads PE state from '" << kind << "#"
+        << index << "' but a compute on that array is not ordered before it "
            "along the token chain (WAR: the writeback must complete first)";
   });
 

@@ -1,0 +1,31 @@
+{
+  "schema": "perfer.golden/v1",
+  "level": "simple_ops",
+  "workload": "A1 K-accumulation chain, single output tile, fully unrolled: out[16x16] = A[16x64]*B[64x16] as 4 k-slices (preload_zeros + 1x compute_preloaded + 3x compute_accumulated), DIM=16",
+  "provenance": {
+    "chipyard_commit": "157dd69e49b9866be2bf8db390ee78bc38cd4438",
+    "chipyard_version": "1.15.0",
+    "chipyard_config": "GemminiRocketConfig",
+    "gemmini_commit": "8c3f9923a44a2fe2c7930587be297d6d4f8c09ca",
+    "gemmini_rocc_tests_commit": "7c540b3adf1b86ad93d07f893abe3a73489b568e",
+    "firtool_version": "CIRCT firtool-1.75.0",
+    "verilator_version": "5.020",
+    "generated_at": "2026-12-01T05:25:00Z",
+    "note": "Pipelined run only: the fenced variant breaks the PE accumulation chain (fence flushes PE state), so per-instruction fenced timings are not meaningful for a K-chain and functional check is only valid unpipelined. DRAM timing is chipyard's simplified DRAMSim2-backed model."
+  },
+  "pipelined_run": {
+    "total_cycles": 562,
+    "counter_load_active_cycles": 157,
+    "counter_exe_active_cycles": 169,
+    "counter_rs_active_cycles": 484,
+    "functional_ok": true
+  },
+  "calibration": {
+    "extra_fill_cycles": 30,
+    "note": "host_issue_cycles is declared in the dialect but not yet consumed by the cost model (dead field); the per-compute fixed issue/drain overhead is folded into extra_fill_cycles. Per-op isolated decomposition is approximate: the writeback cost that RTL concentrates in the last slice is smeared across all 4 computes by extra_fill."
+  },
+  "acceptance": {
+    "total_cycles_tolerance_pct": 3,
+    "per_op_alignment": "total cycles only at this level; per-op isolation is not asserted for K-chains"
+  }
+}

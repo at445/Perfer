@@ -1,0 +1,32 @@
+{
+  "schema": "perfer.golden/v1",
+  "level": "simple_ops",
+  "workload": "A3 double-buffered 2-tile pipeline (overlap): C[i]=A_i*B_i, i in {0,1}, k=16 single compute each. Tile-1 DMA loads are issued without waiting for compute(t0), so load(t1) overlaps compute(t0) — the first anchor with real cross-resource overlap/bubbles.",
+  "provenance": {
+    "chipyard_commit": "157dd69e49b9866be2bf8db390ee78bc38cd4438",
+    "chipyard_version": "1.15.0",
+    "chipyard_config": "GemminiRocketConfig",
+    "gemmini_commit": "8c3f9923a44a2fe2c7930587be297d6d4f8c09ca",
+    "gemmini_rocc_tests_commit": "7c540b3adf1b86ad93d07f893abe3a73489b568e",
+    "firtool_version": "CIRCT firtool-1.75.0",
+    "verilator_version": "5.020",
+    "generated_at": "2026-12-01T05:50:00Z",
+    "note": "Pipelined run only (fencing would serialize away the overlap under test). Functional-verified. DRAM timing is chipyard's simplified DRAMSim2-backed model."
+  },
+  "pipelined_run": {
+    "total_cycles": 374,
+    "counter_load_active_cycles": 92,
+    "counter_exe_active_cycles": 95,
+    "counter_rs_active_cycles": 316,
+    "functional_ok": true
+  },
+  "calibration": {
+    "extra_fill_cycles": 0,
+    "extra_writeback_cycles": 18,
+    "note": "Base target overlaps correctly (load tokens independent of compute) but lands at 356 vs golden 374 (-4.8%): the model is optimistic because a compute's writeback contends with the concurrent tile-1 DMA fills for accumulator bank ports. extra_writeback_cycles=18 absorbs that cross-resource bubble. This is the first calibration that is genuinely about cross-resource overlap, not a per-op fixed cost."
+  },
+  "acceptance": {
+    "total_cycles_tolerance_pct": 3,
+    "per_op_alignment": "total cycles; overlap structure verified via token independence (load1 start=0 parallel to compute0)"
+  }
+}
