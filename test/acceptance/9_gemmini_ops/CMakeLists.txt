@@ -38,3 +38,17 @@ add_test(
 # RTL golden total_cycles=374; calibrated replay = 374 (0.00%).
 set_tests_properties(fixture_gemmini_ops_a3_doublebuffer PROPERTIES
   PASS_REGULAR_EXPRESSION "total_cycles: 374")
+
+# A4: preload-with-bias is BLOCKED by an R6 expressiveness gap (see
+# a4_preload_bias/golden.json "blocking_gap"). This is a negative test that
+# pins the gap: it passes only while R6 still rejects a first-use
+# operand-form array_init. When R6 is fixed to allow independent-bias
+# preloads, this test will FAIL — the signal to replace it with a real
+# replay assertion against the RTL golden (total_cycles=326).
+add_test(
+  NAME fixture_gemmini_ops_a4_blocked_by_r6
+  COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/a4_preload_bias/input.mlir
+               --target=${GEMMINI_TARGET}
+)
+set_tests_properties(fixture_gemmini_ops_a4_blocked_by_r6 PROPERTIES
+  WILL_FAIL TRUE)

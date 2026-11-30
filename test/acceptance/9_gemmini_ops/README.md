@@ -15,6 +15,7 @@ all loops are hand-unrolled). All cases share the same hardware target
 | a1_kchain | K-chain 16×16×64 (4 slices) | 562 | 563 | +0.18% | + extra_fill=30 |
 | a2_multitile | 4 tiles 32×32×16 (bank pressure) | 596 | 592 | -0.67% | none (base target) |
 | a3_doublebuffer | 2-tile double buffer (overlap) | 374 | 374 | 0.00% | + extra_writeback=18 |
+| a4_preload_bias | preload with bias operand | 326 | **blocked** | — | R6 expressiveness gap |
 
 ## A1: K-accumulation chain
 
@@ -96,6 +97,30 @@ straight-line IR.
   extra_fill (a per-op fixed cost) or the global DMA latency, A3's correction
   only exists because two resources are active at once. It is the small-scale
   preview of the Complex-ops bubble problem.
+
+## A4: preload with bias operand — BLOCKED (R6 gap)
+
+`a4_preload_bias/` computes out = A·B + D where `preload(D, C)` reads a bias
+tile into the PEs instead of synthesizing zeros. The RTL ground truth was
+captured fine (pipelined total=326, functional-verified), but **the case
+cannot be replayed**: R6 (`ArrayStateVerifier`) rejects it.
+
+The gap, precisely: spec §148 allows an array_init operand to pour "existing
+partial sums **or a bias**" into the PEs, but the R6 WAR check requires *every*
+operand-form array_init to be ordered after a writeback-producing compute on
+the token chain. A first-use bias preload has no preceding compute, so R6
+rejects it — even seeding a zeros array_init first does not help (R6 wants a
+compute, not an init). The fix is for R6 to distinguish *operand = previous
+tile's partial sums* (needs the WAR ordering) from *operand = independent
+bias* (does not). That is a compiler change, deliberately out of scope for a
+calibration pass.
+
+This is recorded as a **regression-pinned gap**, not silently dropped:
+`fixture_gemmini_ops_a4_blocked_by_r6` is a negative test that passes only
+while R6 still rejects the bias form. The day R6 is fixed, that test fails —
+the explicit signal to add the real replay assertion against the captured
+golden (326). See `a4_preload_bias/golden.json` → `blocking_gap`.
+
 ## Reproducing
 
 ```bash

@@ -1,0 +1,31 @@
+{
+  "schema": "perfer.golden/v1",
+  "level": "simple_ops",
+  "workload": "A4 preload with operand (bias read): out[16x16] = A*B + D, where preload(D, C) reads a bias tile from spad into the PEs instead of synthesizing zeros.",
+  "status": "BLOCKED — no Perfer replay assertion",
+  "blocking_gap": {
+    "summary": "R6 (ArrayStateVerifier) rejects a first-use array_init WITH operand, so a bias preload cannot currently be expressed.",
+    "detail": "spec §148 states an operand to array_init may pour 'existing partial sums OR a bias' into the PE registers. But the R6 WAR check requires every operand-form array_init to have a writeback-producing compute ordered before it on the token chain. For a first-use bias preload there is no preceding compute, so R6 rejects it — even a preceding zeros array_init does not satisfy it (R6 requires a compute, not an init). The bias case is therefore inexpressible until R6 distinguishes 'operand = previous tile's partial sums' (needs ordering) from 'operand = independent bias' (does not).",
+    "spec_reference": "spec.md §148 (bias allowed) vs §263 (R6 WAR over PE state)",
+    "probe_total_cycles_rtl": 326,
+    "perfer_replay": "not runnable (verifier rejects the IR)"
+  },
+  "provenance": {
+    "chipyard_commit": "157dd69e49b9866be2bf8db390ee78bc38cd4438",
+    "chipyard_version": "1.15.0",
+    "chipyard_config": "GemminiRocketConfig",
+    "gemmini_commit": "8c3f9923a44a2fe2c7930587be297d6d4f8c09ca",
+    "gemmini_rocc_tests_commit": "7c540b3adf1b86ad93d07f893abe3a73489b568e",
+    "firtool_version": "CIRCT firtool-1.75.0",
+    "verilator_version": "5.020",
+    "generated_at": "2026-12-01T05:55:00Z",
+    "note": "RTL ground truth captured and functionally verified (pipelined run: total=326, preloadD isolated=12). The replay side is blocked by the R6 gap above, so this case contributes a documented expressiveness gap rather than an accuracy number."
+  },
+  "pipelined_run": {
+    "total_cycles": 326,
+    "counter_load_active_cycles": 70,
+    "counter_exe_active_cycles": 46,
+    "counter_rs_active_cycles": 268,
+    "functional_ok": true
+  }
+}
