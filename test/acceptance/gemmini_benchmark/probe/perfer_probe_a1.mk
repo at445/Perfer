@@ -1,5 +1,5 @@
 # Standalone baremetal build for the Perfer A1 (K-chain) probe.
-# Mirrors probe/perfer_probe.mk from 8_gemmini_simple. Run from the
+# Mirrors probe/perfer_probe.mk from a1_single_tile. Run from the
 # gemmini-rocc-tests/bareMetalC directory (run_golden.sh copies it there).
 
 TOP      := $(abspath ..)
@@ -13,7 +13,7 @@ CFLAGS := -DPREALLOCATE=1 -mcmodel=medany -static -std=gnu99 -O2 \
 	-nostdlib -nostartfiles -T $(COMMON)/test.ld -DBAREMETAL=1 \
 	-I$(TOP) -I$(TOP)/riscv-tests -I$(TOP)/riscv-tests/env -I$(COMMON)
 
-# Reuse the malloc stub from the 8_gemmini_simple probe (copied alongside).
+# Reuse the malloc stub from the a1_single_tile probe (copied alongside).
 STUB   := perfer_malloc_stub.c
 CSRC   := $(COMMON)/syscalls.c
 ASRC   := $(COMMON)/crt.S

@@ -5,7 +5,7 @@
 //   This exercises the accumulate path (PE state carried across compute ops)
 //   that Perfer's R6 array-state rule and compute cost model must reproduce.
 //
-// Mirrors test/acceptance/9_gemmini_ops/a1_kchain/input.mlir exactly.
+// Mirrors test/acceptance/gemmini_benchmark/a2_kchain/input.mlir exactly.
 // Two build modes (see perfer_probe.c): FENCED isolates each instruction;
 // default runs the free pipeline and reads total cycles + counter CSRs.
 

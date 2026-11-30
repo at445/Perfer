@@ -1,4 +1,4 @@
-# 8_gemmini_simple — Gemmini calibration anchor (Simple ops level)
+# a1_single_tile — Gemmini calibration anchor (Simple ops level)
 
 This group is the calibration anchor for the README "Simple ops" accuracy
 target (±3% on total cycles, golden per-op start/end alignment):
@@ -52,7 +52,7 @@ Reproduce / regenerate the golden record:
 
 ```bash
 CHIPYARD_DIR=/path/to/chipyard bash probe/run_golden.sh   # rewrites golden.json
-bash probe/check_golden.sh ./build/tools/perf/perf test/acceptance/8_gemmini_simple
+bash probe/check_golden.sh ./build/tools/perf/perf test/acceptance/gemmini_benchmark/a1_single_tile
 # -> golden_total=269 perfer_total=270 error=0.372% tolerance=±3% -> PASS
 ```
 

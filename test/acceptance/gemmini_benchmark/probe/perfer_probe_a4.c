@@ -5,7 +5,7 @@
 //   This exercises the array_init-with-operand path (acc/spad read of old
 //   partial sums / bias, Role=Execute) that preload_zeros never touches.
 //
-// Mirrors test/acceptance/9_gemmini_ops/a4_preload_bias/input.mlir exactly.
+// Mirrors test/acceptance/gemmini_benchmark/a5_preload_bias/input.mlir exactly.
 
 #include <stdint.h>
 #include <stddef.h>

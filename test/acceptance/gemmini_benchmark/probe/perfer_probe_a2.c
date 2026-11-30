@@ -6,7 +6,7 @@
 //   (low interleave: bank = row % 4), so concurrent DMA fills and array reads
 //   contend for bank ports — cross-resource pressure a single tile never has.
 //
-// Mirrors test/acceptance/9_gemmini_ops/a2_multitile/input.mlir exactly.
+// Mirrors test/acceptance/gemmini_benchmark/a3_multitile/input.mlir exactly.
 
 #include <stdint.h>
 #include <stddef.h>

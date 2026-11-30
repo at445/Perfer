@@ -16,26 +16,27 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ACC="$(dirname "$ROOT")"                       # test/acceptance
-REPO="$(cd "$ACC/../.." && pwd)"               # repo root
+REPO="$(cd "$ROOT/../../.." && pwd)"          # repo root
 PERF="${PERF:-$REPO/build/tools/perf/perf}"
 REPS="${REPS:-50}"
-TARGET="$ACC/8_gemmini_simple/target.mlir"
+TARGET="$ROOT/a1_single_tile/target.mlir"
 
 command -v jq >/dev/null || { echo "ERROR: jq required" >&2; exit 2; }
 [ -x "$PERF" ] || { echo "ERROR: perf binary not found: $PERF" >&2; exit 2; }
 
 # case_id|fixture_dir|prior(optional)|blocked(optional)|short_label|rtl_wall_s
 CASES=(
-  "single_tile|8_gemmini_simple|||single tile 16×16×32|~100"
-  "a1_kchain|9_gemmini_ops/a1_kchain|prior.mlir||K-chain 16×16×64 (4 slices)|106.8"
-  "a2_multitile|9_gemmini_ops/a2_multitile|||4 tiles 32×32×16 (bank)|~100"
-  "a3_doublebuffer|9_gemmini_ops/a3_doublebuffer|prior.mlir||2-tile double buffer|~100"
-  "a4_preload_bias|9_gemmini_ops/a4_preload_bias||blocked|preload + bias (R6 gap)|~100"
+  "a1_single_tile|a1_single_tile|||single tile 16×16×32|~100"
+  "a2_kchain|a2_kchain|prior.mlir||K-chain 16×16×64 (4 slices)|106.8"
+  "a3_multitile|a3_multitile|||4 tiles 32×32×16 (bank)|~100"
+  "a4_doublebuffer|a4_doublebuffer|prior.mlir||2-tile double buffer|~100"
+  "a5_preload_bias|a5_preload_bias||blocked|preload + bias (R6 gap)|~100"
 )
 
 now_ms() { date +%s%3N; }
 
+# Truncate the output first so reruns don't accumulate stale content.
+[ -n "${BENCH_OUT:-}" ] && : > "$BENCH_OUT"
 emit() { echo -e "$1" >> "${BENCH_OUT:-/dev/stdout}"; }
 
 TMP="$(mktemp)"
@@ -53,7 +54,7 @@ emit "|---|---|---|---|---|---|---|"
 
 for entry in "${CASES[@]}"; do
   IFS='|' read -r id dir prior blocked label rtlwall <<< "$entry"
-  d="$ACC/$dir"
+  d="$ROOT/$dir"
   golden="$d/golden.json"
   [ -f "$golden" ] || continue
 
@@ -94,7 +95,7 @@ emit "- **Speedup vs RTL** is dominated by Verilator's fixed startup (~100 s obs
 emit "  for the A1 probe, including model load + DRAMSim2 init). Perfer replays the"
 emit "  same case in ~4 ms (~2×10⁴× on these short workloads). The structural edge —"
 emit "  event-driven replay vs cycle-by-cycle gate simulation — holds at any scale."
-emit "- **a4_preload_bias** is blocked by an R6 expressiveness gap (operand-form"
+emit "- **a5_preload_bias** is blocked by an R6 expressiveness gap (operand-form"
 emit "  array_init for a first-use bias); RTL truth captured, replay not runnable."
 emit "- Errors are computed live from the committed golden records; this report is"
 emit "  regenerated, not hand-maintained."

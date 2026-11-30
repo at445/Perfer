@@ -6,7 +6,7 @@
 //
 //   C[i] = A_i(16x16) * B_i(16x16), i in {0,1}, k=16 single compute per tile.
 //
-// Mirrors test/acceptance/9_gemmini_ops/a3_doublebuffer/input.mlir exactly.
+// Mirrors test/acceptance/gemmini_benchmark/a4_doublebuffer/input.mlir exactly.
 // Pipelined run only (the overlap IS the point; fencing would serialize it).
 
 #include <stdint.h>

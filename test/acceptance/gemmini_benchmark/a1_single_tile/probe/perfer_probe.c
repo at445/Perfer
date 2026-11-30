@@ -1,5 +1,5 @@
 // Perfer calibration probe: single-tile OS matmul with per-instruction cycle
-// probes. Mirrors test/acceptance/8_gemmini_simple/input.mlir exactly:
+// probes. Mirrors test/acceptance/gemmini_benchmark/a1_single_tile/input.mlir exactly:
 //   mvin A -> mvin B -> preload_zeros -> compute_preloaded -> mvout
 //
 // Two modes (compile-time):
@@ -14,7 +14,7 @@
 //     -march=rv64gc -mabi=lp64d -DBAREMETAL=1 [-DFENCED=1] \
 //     -I./include -I./riscv-tests/env \
 //     perfer_probe.c ./riscv-tests/env/p/entry.S ... -o perfer_probe.riscv
-// (the bareMetalC Makefile does this; see README in 8_gemmini_simple)
+// (the bareMetalC Makefile does this; see README in a1_single_tile)
 
 #include <stdint.h>
 #include <stddef.h>
