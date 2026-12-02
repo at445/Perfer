@@ -41,38 +41,42 @@ module {
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 96, 32>>, !perf.token) -> !perf.token
 
     // Tile (0,0)
-    %p00 = perf.array_init {m = 16, n = 16, resource = #perf.res<"array", 0>} : () -> !perf.token
-    %c00t = perf.compute %a0, %b0, %c00 [%la0, %lb0, %p00] {
-      m = 16, n = 16, k = 16, writeback = true, resource = #perf.res<"array", 0>
+    %c00t = perf.matmul %a0, %b0, %c00 [%la0, %lb0] {
+      m = 16, n = 16, k = 16,
+      accumulate = "fresh", preload = "zeros", writeback = true,
+      resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>, memref<512xi8, #perf.space<"spad", 64, 32>>,
-         memref<256xi32, #perf.space<"acc", 0, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token
+         memref<256xi32, #perf.space<"acc", 0, 16>>, !perf.token, !perf.token) -> !perf.token
     %s00 = perf.dma_store %c00, %C [%c00t] {bytes = 1024, resource = #perf.res<"dma_write", 0>}
       : (memref<256xi32, #perf.space<"acc", 0, 16>>, memref<1024xi32>, !perf.token) -> !perf.token
 
     // Tile (0,1)
-    %p01 = perf.array_init {m = 16, n = 16, resource = #perf.res<"array", 0>} : () -> !perf.token
-    %c01t = perf.compute %a0, %b1, %c01 [%la0, %lb1, %p01, %c00t] {
-      m = 16, n = 16, k = 16, writeback = true, resource = #perf.res<"array", 0>
+    %c01t = perf.matmul %a0, %b1, %c01 [%la0, %lb1, %c00t] {
+      m = 16, n = 16, k = 16,
+      accumulate = "fresh", preload = "zeros", writeback = true,
+      resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>, memref<512xi8, #perf.space<"spad", 96, 32>>,
-         memref<256xi32, #perf.space<"acc", 16, 16>>, !perf.token, !perf.token, !perf.token, !perf.token) -> !perf.token
+         memref<256xi32, #perf.space<"acc", 16, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token
     %s01 = perf.dma_store %c01, %C [%c01t, %s00] {bytes = 1024, resource = #perf.res<"dma_write", 0>}
       : (memref<256xi32, #perf.space<"acc", 16, 16>>, memref<1024xi32>, !perf.token, !perf.token) -> !perf.token
 
     // Tile (1,0)
-    %p10 = perf.array_init {m = 16, n = 16, resource = #perf.res<"array", 0>} : () -> !perf.token
-    %c10t = perf.compute %a1, %b0, %c10 [%la1, %lb0, %p10, %c01t] {
-      m = 16, n = 16, k = 16, writeback = true, resource = #perf.res<"array", 0>
+    %c10t = perf.matmul %a1, %b0, %c10 [%la1, %lb0, %c01t] {
+      m = 16, n = 16, k = 16,
+      accumulate = "fresh", preload = "zeros", writeback = true,
+      resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 32, 32>>, memref<512xi8, #perf.space<"spad", 64, 32>>,
-         memref<256xi32, #perf.space<"acc", 32, 16>>, !perf.token, !perf.token, !perf.token, !perf.token) -> !perf.token
+         memref<256xi32, #perf.space<"acc", 32, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token
     %s10 = perf.dma_store %c10, %C [%c10t, %s01] {bytes = 1024, resource = #perf.res<"dma_write", 0>}
       : (memref<256xi32, #perf.space<"acc", 32, 16>>, memref<1024xi32>, !perf.token, !perf.token) -> !perf.token
 
     // Tile (1,1)
-    %p11 = perf.array_init {m = 16, n = 16, resource = #perf.res<"array", 0>} : () -> !perf.token
-    %c11t = perf.compute %a1, %b1, %c11 [%la1, %lb1, %p11, %c10t] {
-      m = 16, n = 16, k = 16, writeback = true, resource = #perf.res<"array", 0>
+    %c11t = perf.matmul %a1, %b1, %c11 [%la1, %lb1, %c10t] {
+      m = 16, n = 16, k = 16,
+      accumulate = "fresh", preload = "zeros", writeback = true,
+      resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 32, 32>>, memref<512xi8, #perf.space<"spad", 96, 32>>,
-         memref<256xi32, #perf.space<"acc", 48, 16>>, !perf.token, !perf.token, !perf.token, !perf.token) -> !perf.token
+         memref<256xi32, #perf.space<"acc", 48, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token
     %s11 = perf.dma_store %c11, %C [%c11t, %s10] {bytes = 1024, resource = #perf.res<"dma_write", 0>}
       : (memref<256xi32, #perf.space<"acc", 48, 16>>, memref<1024xi32>, !perf.token, !perf.token) -> !perf.token
 

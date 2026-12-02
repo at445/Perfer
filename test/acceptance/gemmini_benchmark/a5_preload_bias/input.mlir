@@ -5,9 +5,9 @@
 //   mvin A -> mvin B -> mvin D -> preload(D, C) -> compute_preloaded(A,B) -> mvout C
 //
 // Unlike preload_zeros, preload(D, C) reads the bias tile D from the
-// scratchpad into the PEs. In Perfer this is perf.array_init WITH a memref
-// operand: it declares an spad read of D (Role=Execute), as opposed to the
-// operandless zero-synthesis path used by every other anchor.
+// scratchpad into the PEs. In Perfer this is perf.matmul with preload =
+// "bias" and a D memref operand: it declares an spad read of D, as opposed
+// to the zeros-preload path (no D operand) used by every other anchor.
 module {
 
   func.func @preload_bias_impl(
@@ -31,15 +31,17 @@ module {
     %ld = perf.dma_load %D, %d0 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 64, 32>>, !perf.token) -> !perf.token
 
-    // array_init WITH operand: reads bias tile D from spad into the PEs.
-    %p0 = perf.array_init %d0 [%ld] {
-      m = 16, n = 16, resource = #perf.res<"array", 0>
-    } : (memref<512xi8, #perf.space<"spad", 64, 32>>, !perf.token) -> !perf.token
-
-    %c0t = perf.compute %a0, %b0, %c0 [%la, %lb, %p0] {
-      m = 16, n = 16, k = 16, writeback = true, resource = #perf.res<"array", 0>
+    // matmul WITH bias preload: reads bias tile D from spad into the PEs,
+    // then computes A·B on top of it in one fused array instruction.
+    // Operand order is a, b, c, d (D trailing, per the fused op's ODS).
+    %c0t = perf.matmul %a0, %b0, %c0, %d0 [%la, %lb, %ld] {
+      m = 16, n = 16, k = 16,
+      accumulate = "fresh", preload = "bias", writeback = true,
+      resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>, memref<512xi8, #perf.space<"spad", 32, 32>>,
-         memref<256xi32, #perf.space<"acc", 0, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token
+         memref<256xi32, #perf.space<"acc", 0, 16>>,
+         memref<512xi8, #perf.space<"spad", 64, 32>>,
+         !perf.token, !perf.token, !perf.token) -> !perf.token
 
     %st0 = perf.dma_store %c0, %C [%c0t] {bytes = 1024, resource = #perf.res<"dma_write", 0>}
       : (memref<256xi32, #perf.space<"acc", 0, 16>>, memref<256xi32>, !perf.token) -> !perf.token

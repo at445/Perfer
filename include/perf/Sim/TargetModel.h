@@ -51,6 +51,11 @@ struct ArrayConfig {
   // Gemmini acc read-out epilogue (scale + activation) pipeline stages.
   int64_t accReadScaleCycles;
   int64_t accReadActCycles;
+  // Per-slice address-setup cost for accumulate = "continue" matmuls.
+  // Models the RTL preload instruction's address-controller occupancy that
+  // the fused op folds away. Zero on targets whose compute carries its own
+  // address.
+  int64_t addrSetupCycles;
 
   int64_t numArrayInstances() const;
 };

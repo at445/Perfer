@@ -79,6 +79,7 @@ ArrayConfig toArrayConfig(perf::ArrayAttr a) {
       .interTilePipelined = a.getInterTilePipelined(),
       .accReadScaleCycles = a.getAccReadScaleCycles(),
       .accReadActCycles = a.getAccReadActCycles(),
+      .addrSetupCycles = a.getAddrSetupCycles(),
   };
 }
 
@@ -272,7 +273,8 @@ void TargetModel::dump(llvm::raw_ostream &os) const {
          << ", inter_tile_pipelined="
          << (a.interTilePipelined ? "true" : "false")
          << ", acc_read_scale=" << a.accReadScaleCycles
-         << ", acc_read_act=" << a.accReadActCycles << "\n";
+         << ", acc_read_act=" << a.accReadActCycles
+         << ", addr_setup=" << a.addrSetupCycles << "\n";
     }
   }
 }

@@ -20,21 +20,17 @@ module {
       resource = #perf.res<"dma_read", 0>
     } : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 32, 32>>, !perf.token) -> !perf.token
 
-    // array init: synthesize zeros into PE accumulators (no SRAM read)
-    %p0 = perf.array_init {
-      m = 16, n = 16,
-      resource = #perf.res<"array", 0>
-    } : () -> !perf.token
-
-    // compute
-    %c0 = perf.compute %spad_a0, %spad_b, %acc_c0 [%la, %lb, %p0] {
+    // matmul: preload zeros + compute + writeback, one fused op
+    %c0 = perf.matmul %spad_a0, %spad_b, %acc_c0 [%la, %lb] {
       m = 16, n = 16, k = 32,
+      accumulate = "fresh",
+      preload = "zeros",
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<512xi8, #perf.space<"spad", 32, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
-         !perf.token, !perf.token, !perf.token) -> !perf.token
+         !perf.token, !perf.token) -> !perf.token
 
     // store result
     %st0 = perf.dma_store %acc_c0, %C [%c0] {

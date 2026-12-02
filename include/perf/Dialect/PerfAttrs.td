@@ -110,7 +110,13 @@ def Perf_ArrayAttr : Perf_AttrDef<"Array"> {
     // and activated (ReLU) while leaving the accumulator. Pipeline stages
     // on the acc read port, charged on a down-converting acc read.
     "int64_t":$acc_read_scale_cycles,
-    "int64_t":$acc_read_act_cycles
+    "int64_t":$acc_read_act_cycles,
+    // Per-slice address-setup cost for accumulate = "continue" matmuls.
+    // Models the RTL preload instruction's array-address-controller
+    // occupancy that Perfer's fused op folds away (Gemmini's
+    // preload_zeros(GARBAGE_ADDR) before each compute_accumulated).
+    // Zero on targets whose compute instruction carries its own address.
+    "int64_t":$addr_setup_cycles
   );
   let assemblyFormat = "`<` struct(params) `>`";
 }

@@ -240,30 +240,33 @@ public:
 // SystolicOsCostModel
 //===----------------------------------------------------------------------===//
 
-/// Quotes array_init and systolic OS compute, at SRAM row-request
-/// granularity.
+/// Quotes matmul (fused preload+compute+optional writeback), at SRAM
+/// row-request granularity.
 ///
-/// array_init, operandless (zero synthesis): a single "init" phase holding
-/// the array; the cycle count comes from a zero-writer CycleDemand on the
-/// acc bank port (the writes that fill the PE registers), so a DMA store on
-/// the same bank can preempt it. No SRAM read is raised.
+/// matmul, accumulate = "fresh" + preload = "zeros" (zero synthesis):
+///   Phase "preload": the zero-writer CycleDemand on the acc bank port
+///                    fills the PE registers. No SRAM read is raised.
 ///
-/// array_init, with operand (pour partial sums): the same phase, but the
-/// fill reads the acc bank instead: an "execute" CycleDemand of m rows per
-/// bank. This is the only op that ever reads C.
+/// matmul, accumulate = "fresh" + preload = "bias" (pour partial sums):
+///   Phase "preload": reads the acc bank via an "execute" CycleDemand.
+///                    This is the only C read in the whole dialect.
 ///
-/// compute (OS):
+/// matmul, accumulate = "continue": no preload phase; the resident
+/// accumulator is inherited from the previous matmul along the token
+/// chain.
+///
+/// compute phase (all forms):
 ///   Phase "input":     nominal = m + k - 1 skewed input window; demands =
-///                       BlockFollow on the array + A and B CycleDemands on
-///                       the spad bank ports ("execute", k rows per bank,
-///                       split by interleave).
+///                      BlockFollow on the array + A and B CycleDemands on
+///                      the spad bank ports ("execute", k rows per bank,
+///                      split by interleave).
 ///   Phase "writeback": only when writeback = true; nominal = n +
-///                       acc_read_scale + acc_read_act; an "execute"
-///                       CycleDemand of n rows on the acc bank port.
+///                      acc_read_scale + acc_read_act; an "execute"
+///                      CycleDemand of n rows on the acc bank port.
 ///   Phase "tail":      pure time tail, no resource.
 ///
-/// A compute never raises a C bank read — C is read only by array_init and
-/// written only by writeback (structural rule, core spec section 2.5).
+/// A matmul never raises a C bank read outside of preload = "bias" —
+/// C is written only by writeback (structural rule, core spec section 2.4).
 class SystolicOsCostModel : public CostModel {
 public:
   using CostModel::CostModel;
@@ -271,8 +274,7 @@ public:
   std::optional<Quote> evaluate(OpInstance op) const override;
 
 private:
-  std::optional<Quote> evalArrayInit(class ArrayInitOp op) const;
-  std::optional<Quote> evalCompute(class ComputeOp op) const;
+  std::optional<Quote> evalMatmul(class MatmulOp op) const;
 };
 
 //===----------------------------------------------------------------------===//

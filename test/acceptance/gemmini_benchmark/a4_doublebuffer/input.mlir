@@ -34,12 +34,13 @@ module {
     %lb0 = perf.dma_load %B, %b0 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 32, 32>>, !perf.token) -> !perf.token
 
-    // Tile 0 compute.
-    %p0 = perf.array_init {m = 16, n = 16, resource = #perf.res<"array", 0>} : () -> !perf.token
-    %c0t = perf.compute %a0, %b0, %c0 [%la0, %lb0, %p0] {
-      m = 16, n = 16, k = 16, writeback = true, resource = #perf.res<"array", 0>
+    // Tile 0 matmul.
+    %c0t = perf.matmul %a0, %b0, %c0 [%la0, %lb0] {
+      m = 16, n = 16, k = 16,
+      accumulate = "fresh", preload = "zeros", writeback = true,
+      resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>, memref<512xi8, #perf.space<"spad", 32, 32>>,
-         memref<256xi32, #perf.space<"acc", 0, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token
+         memref<256xi32, #perf.space<"acc", 0, 16>>, !perf.token, !perf.token) -> !perf.token
 
     // Tile 1 loads: depend only on %free (not on %c0t) → overlap with compute0.
     %la1 = perf.dma_load %A, %a1 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
@@ -47,12 +48,13 @@ module {
     %lb1 = perf.dma_load %B, %b1 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 96, 32>>, !perf.token) -> !perf.token
 
-    // Tile 1 compute: array is serialized after compute0 via %c0t.
-    %p1 = perf.array_init {m = 16, n = 16, resource = #perf.res<"array", 0>} : () -> !perf.token
-    %c1t = perf.compute %a1, %b1, %c1 [%la1, %lb1, %p1, %c0t] {
-      m = 16, n = 16, k = 16, writeback = true, resource = #perf.res<"array", 0>
+    // Tile 1 matmul: array is serialized after matmul0 via %c0t.
+    %c1t = perf.matmul %a1, %b1, %c1 [%la1, %lb1, %c0t] {
+      m = 16, n = 16, k = 16,
+      accumulate = "fresh", preload = "zeros", writeback = true,
+      resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 64, 32>>, memref<512xi8, #perf.space<"spad", 96, 32>>,
-         memref<256xi32, #perf.space<"acc", 16, 16>>, !perf.token, !perf.token, !perf.token, !perf.token) -> !perf.token
+         memref<256xi32, #perf.space<"acc", 16, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token
 
     // Stores (serialized on the write channel, disjoint DRAM regions).
     %s0 = perf.dma_store %c0, %C [%c0t] {bytes = 1024, resource = #perf.res<"dma_write", 0>}

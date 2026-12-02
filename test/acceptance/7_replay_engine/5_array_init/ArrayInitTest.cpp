@@ -1,5 +1,6 @@
-// 5_array_init - array_init's BlockFollow modeling: the partial-sum read
-// stretches the array occupancy under contention; zero-fill does not.
+// 5_array_init - matmul preload's BlockFollow modeling: the partial-sum
+// (bias) read stretches the array occupancy under contention; zero-fill
+// does not.
 
 #include "SpecTestHelpers.h"
 
@@ -8,7 +9,7 @@
 using namespace perf;
 using namespace perf::replaytest;
 
-TEST(ArrayInitOperandBankReadStretch, ArrayFollowsTheStretchedWindow) {
+TEST(MatmulBiasPreloadBankReadStretch, ArrayFollowsTheStretchedWindow) {
   Quote init = Q()
                    .ph("init", 16)
                    .add(bf("array#0", "INIT"))
@@ -35,7 +36,7 @@ TEST(ArrayInitOperandBankReadStretch, ArrayFollowsTheStretchedWindow) {
   EXPECT_EQ(r.losses.lookup("op0:R").lookup("op2:C"), 2);
 }
 
-TEST(ArrayInitZeroFillNoBankDemand, WindowIsExactlyNominal) {
+TEST(MatmulZeroPreloadNoBankDemand, WindowIsExactlyNominal) {
   Quote init = Q().ph("init", 16).add(bf("array#0", "INIT")).build();
   SimReport r = S()
                     .fifo("array#0")

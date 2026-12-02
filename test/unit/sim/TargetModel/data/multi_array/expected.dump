@@ -8,10 +8,10 @@ links:
 executors:
   array#0
     spaces: [spad, acc]
-    array: topology=systolic, mesh=16x16, tile=2x2, pe_latency=1, input_skew=true, inter_tile_pipelined=true, acc_read_scale=2, acc_read_act=1
+    array: topology=systolic, mesh=16x16, tile=2x2, pe_latency=1, input_skew=true, inter_tile_pipelined=true, acc_read_scale=2, acc_read_act=1, addr_setup=0
   array#1
     spaces: [spad, acc]
-    array: topology=systolic, mesh=16x16, tile=2x2, pe_latency=1, input_skew=true, inter_tile_pipelined=true, acc_read_scale=2, acc_read_act=1
+    array: topology=systolic, mesh=16x16, tile=2x2, pe_latency=1, input_skew=true, inter_tile_pipelined=true, acc_read_scale=2, acc_read_act=1, addr_setup=0
   dma_read#0
     spaces: [spad, acc]
     dma: read_ports=2, write_ports=0, fixed_latency=20, max_outstanding=8, bytes_per_burst=64 B

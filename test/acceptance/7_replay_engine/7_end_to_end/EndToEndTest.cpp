@@ -42,29 +42,26 @@ protected:
   ExecutionView view;
 };
 
-// The five-op chain replays as (see CostModelTest for each op's quote):
+// The four-op chain replays as (see CostModelTest for each op's quote):
 //   la(0): issue[0,20) + transfer bus[20,52) + 4 banks[20,28)  -> done 52
 //   lb(1): issue concurrent with la (max_outstanding=8 -> start 0)
 //          transfer bus waits for la's bus -> [52,84)          -> done 84
-//   i0(2): init[0,4)                                           -> done 4
-//   c0(3): input waits for max(la=52, lb=84, i0=4) = 84        -> start 84
-//          input[84,131) + writeback[131,135) + tail            -> done 150
-//   st(4): issue[150,170) + transfer bus[174,234)               -> done 234
+//   c0(2): gated on max(la=52, lb=84) = 84. The fused op's
+//          preload[84,88) + input[88,135) + writeback[135,154) -> done 154
+//   st(3): issue[154,174) + transfer bus[174,238)              -> done 238
 TEST_F(EndToEndTest, FiveOpChainTimeline) {
   SimReport r = run();
 
-  EXPECT_EQ(r.totalCycles, 234);
+  EXPECT_EQ(r.totalCycles, 238);
 
   EXPECT_EQ(r.startTime[0], 0);   // la
   EXPECT_EQ(r.doneTime[0], 52);
   EXPECT_EQ(r.startTime[1], 0);   // lb: issues concurrently (8 outstanding slots)
   EXPECT_EQ(r.doneTime[1], 84);
-  EXPECT_EQ(r.startTime[2], 0);   // i0
-  EXPECT_EQ(r.doneTime[2], 4);
-  EXPECT_EQ(r.startTime[3], 84);  // c0 gated on lb
-  EXPECT_EQ(r.doneTime[3], 150);
-  EXPECT_EQ(r.startTime[4], 150); // st gated on c0
-  EXPECT_EQ(r.doneTime[4], 234);
+  EXPECT_EQ(r.startTime[2], 84);  // c0 gated on lb
+  EXPECT_EQ(r.doneTime[2], 154);
+  EXPECT_EQ(r.startTime[3], 154); // st gated on c0
+  EXPECT_EQ(r.doneTime[3], 238);
 }
 
 TEST_F(EndToEndTest, ConcurrentDmaIssueNoQueueWait) {
@@ -77,7 +74,8 @@ TEST_F(EndToEndTest, ConcurrentDmaIssueNoQueueWait) {
 TEST_F(EndToEndTest, ResourceOccupancy) {
   SimReport r = run();
   // dma_read held la's issue (20) + lb's issue (20); dram_bus held la (32)
-  // + lb (32) + st (64); array held i0 init (4) + c0 input BlockFollow (47).
+  // + lb (32) + st (64); array held c0's preload BlockFollow (4) +
+  // input BlockFollow (47) = 51.
   EXPECT_EQ(r.occupancy.lookup("dma_read#0"), 40);
   EXPECT_EQ(r.occupancy.lookup("dram_bus#0"), 128);
   EXPECT_EQ(r.occupancy.lookup("array#0"), 51);

@@ -301,7 +301,7 @@ DmaCostModel::evaluate(OpInstance op) const {
 //===----------------------------------------------------------------------===//
 
 std::optional<Quote>
-SystolicOsCostModel::evalArrayInit(ArrayInitOp op) const {
+SystolicOsCostModel::evalMatmul(MatmulOp op) const {
   const auto array = target_.arrayConfig(
       op.getResource().getKind());
   if (!array)
@@ -312,7 +312,14 @@ SystolicOsCostModel::evalArrayInit(ArrayInitOp op) const {
       std::to_string(op.getResource().getIndex());
   const int64_t m = op.getM();
   const int64_t n = op.getN();
+  const int64_t k = op.getK();
   const auto calib = target_.getPriorAttr().getCalibration();
+
+  auto spaceOf = [&](Value v) -> OptCRef<SRAMConfig> {
+    auto spaceAttr = cast<SpaceAttr>(
+        cast<MemRefType>(v.getType()).getMemorySpace());
+    return target_.findMemSpace(spaceAttr.getName());
+  };
 
   Quote est;
   if (calib.getHostIssueCycles() > 0) {
@@ -324,71 +331,59 @@ SystolicOsCostModel::evalArrayInit(ArrayInitOp op) const {
     est.phases.push_back(std::move(host));
   }
 
-  Phase init;
-  init.name = "init";
-  init.demands.push_back(
-      std::make_unique<BlockFollowDemand>(channel, "array"));
+  // Phase 1: preload (only when accumulate = "fresh")
+  if (op.getAccumulate() == "fresh") {
+    Phase preload;
+    preload.name = "preload";
+    preload.demands.push_back(
+        std::make_unique<BlockFollowDemand>(channel, "array"));
 
-  if (Value src = op.getDst()) {
-    // Operand form: pour existing partial sums — reads the acc bank, the
-    // only C read in the whole dialect (core spec section 2.5).
-    const auto range = rowRangeOf(src);
-    if (!range)
-      return std::nullopt;
-    auto spaceAttr = cast<SpaceAttr>(
-        cast<MemRefType>(src.getType()).getMemorySpace());
-    const auto space = target_.findMemSpace(spaceAttr.getName());
-    if (!space)
-      return std::nullopt;
-    int64_t bound = 0;
-    for (auto &d : bankDemands(*space, range->first, range->second,
-                               Direction::Read, "fill", Role::Execute)) {
-      bound = std::max(bound, d->span);
-      init.demands.push_back(std::move(d));
+    if (op.getPreload() == "bias") {
+      // Bias preload: read D operand from acc bank.
+      const auto range = rowRangeOf(op.getD());
+      if (!range)
+        return std::nullopt;
+      const auto accSpace = spaceOf(op.getD());
+      if (!accSpace)
+        return std::nullopt;
+      int64_t bound = 0;
+      for (auto &d : bankDemands(*accSpace, range->first, range->second,
+                                 Direction::Read, "fill", Role::Execute)) {
+        bound = std::max(bound, d->span);
+        preload.demands.push_back(std::move(d));
+      }
+      preload.nominalWindow = bound + calib.getExtraPreloadCycles();
+    } else {
+      // Zeros preload: synthesize zeros via zero-writer path.
+      const auto space = target_.findMemSpace("acc");
+      if (!space)
+        return std::nullopt;
+      const int64_t rowsPerC = llvm::divideCeil(
+          m * n * 4, space->rowWidthBytes); // i32 partial sums
+      const int64_t span = llvm::divideCeil(rowsPerC, space->banks);
+      preload.demands.push_back(std::make_unique<CycleDemand>(
+          "acc_bank#0.wr", Direction::Write, "fill", span, Role::ZeroWriter));
+      preload.nominalWindow = span + calib.getExtraPreloadCycles();
     }
-    init.nominalWindow = bound + calib.getExtraPreloadCycles();
-    est.isolatedLowerBound = init.nominalWindow;
-  } else {
-    // Operandless: zero synthesis through the zero-writer path. The fill
-    // writes m×n zeros into the PE registers, laid out like a C tile: rows
-    // of the acc geometry. Cost = rows per acc bank, arbitrable as
-    // "zero_writer" so a DMA store on the same bank can preempt it. No
-    // SRAM read is raised.
-    const auto space = target_.findMemSpace("acc");
-    if (!space)
-      return std::nullopt;
-    const int64_t rowsPerC = llvm::divideCeil(
-        m * n * 4, space->rowWidthBytes); // i32 partial sums
-    const int64_t span = llvm::divideCeil(rowsPerC, space->banks);
-    init.demands.push_back(std::make_unique<CycleDemand>(
-        "acc_bank#0.wr", Direction::Write, "fill", span, Role::ZeroWriter));
-    init.nominalWindow = span + calib.getExtraPreloadCycles();
-    est.isolatedLowerBound = init.nominalWindow;
+    est.phases.push_back(std::move(preload));
   }
 
-  est.phases.push_back(std::move(init));
-  return est;
-}
+  // Phase 1b: address setup for continue slices. Models the RTL preload
+  // instruction's array-address-controller occupancy (Gemmini issues a
+  // preload_zeros(GARBAGE_ADDR) before each compute_accumulated to set the
+  // output address; the fused op folds this away but must still charge the
+  // array time). Occupies the fill channel, blocking the next matmul's
+  // preload, but carries no SRAM demand.
+  if (op.getAccumulate() == "continue" && array->addrSetupCycles > 0) {
+    Phase addrSetup;
+    addrSetup.name = "addr_setup";
+    addrSetup.nominalWindow = array->addrSetupCycles;
+    addrSetup.demands.push_back(
+        std::make_unique<BlockFollowDemand>(channel, "array"));
+    est.phases.push_back(std::move(addrSetup));
+  }
 
-std::optional<Quote>
-SystolicOsCostModel::evalCompute(ComputeOp op) const {
-  const auto array = target_.arrayConfig(op.getResource().getKind());
-  if (!array)
-    return std::nullopt;
-
-  const int64_t m = op.getM();
-  const int64_t n = op.getN();
-  const int64_t k = op.getK();
-  const auto calib = target_.getPriorAttr().getCalibration();
-  const std::string channel =
-      op.getResource().getKind().str() + "#" +
-      std::to_string(op.getResource().getIndex());
-
-  auto spaceOf = [&](Value v) -> OptCRef<SRAMConfig> {
-    auto spaceAttr = cast<SpaceAttr>(
-        cast<MemRefType>(v.getType()).getMemorySpace());
-    return target_.findMemSpace(spaceAttr.getName());
-  };
+  // Phase 2: compute (input stream)
   const auto rangeA = rowRangeOf(op.getA());
   const auto rangeB = rowRangeOf(op.getB());
   if (!rangeA || !rangeB)
@@ -398,9 +393,6 @@ SystolicOsCostModel::evalCompute(ComputeOp op) const {
   if (!spadA || !spadB)
     return std::nullopt;
 
-  // A and B contribute k row requests each, split across banks by the
-  // interleave policy. Their spans drive the isolated input bound; the
-  // skewed window m + k - 1 caps it.
   auto inputDemands = [&](Value v, OptCRef<SRAMConfig> space,
                           std::pair<int64_t, int64_t> range,
                           llvm::StringRef tag,
@@ -420,16 +412,6 @@ SystolicOsCostModel::evalCompute(ComputeOp op) const {
     return bound;
   };
 
-  Quote est;
-  if (calib.getHostIssueCycles() > 0) {
-    Phase host;
-    host.name = "host";
-    host.nominalWindow = 0; // issue cost is not part of the completion window
-    host.demands.push_back(std::make_unique<HostIssueDemand>(
-        "host#0", calib.getHostIssueCycles()));
-    est.phases.push_back(std::move(host));
-  }
-
   Phase input;
   input.name = "input";
   input.demands.push_back(
@@ -445,6 +427,7 @@ SystolicOsCostModel::evalCompute(ComputeOp op) const {
       calib.getExtraFillCycles();
   est.phases.push_back(std::move(input));
 
+  // Phase 3: writeback (only when writeback = true)
   if (op.getWriteback()) {
     const auto rangeC = rowRangeOf(op.getC());
     if (!rangeC)
@@ -467,6 +450,7 @@ SystolicOsCostModel::evalCompute(ComputeOp op) const {
     est.phases.push_back(std::move(writeback));
   }
 
+  // Phase 4: tail
   Phase tail;
   tail.name = "tail";
   tail.nominalWindow = calib.getExtraDrainCycles();
@@ -481,10 +465,8 @@ SystolicOsCostModel::evalCompute(ComputeOp op) const {
 
 std::optional<Quote>
 SystolicOsCostModel::evaluate(OpInstance op) const {
-  if (auto init = dyn_cast<ArrayInitOp>(op))
-    return evalArrayInit(init);
-  if (auto compute = dyn_cast<ComputeOp>(op))
-    return evalCompute(compute);
+  if (auto matmul = dyn_cast<MatmulOp>(op))
+    return evalMatmul(matmul);
   return std::nullopt;
 }
 
@@ -496,7 +478,7 @@ std::optional<Quote> evaluateOp(OpInstance op,
                                 const TargetModel &target) {
   if (isa<DmaLoadOp, DmaStoreOp>(op))
     return DmaCostModel(target).evaluate(op);
-  if (isa<ArrayInitOp, ComputeOp>(op))
+  if (isa<MatmulOp>(op))
     return SystolicOsCostModel(target).evaluate(op);
   return std::nullopt;
 }

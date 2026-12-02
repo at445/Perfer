@@ -40,15 +40,15 @@ TEST_F(ScheduleViewTest, DefaultOrderIsProgramOrderPerResource) {
   sched.advance(dmaRead);
   EXPECT_TRUE(sched.isExhausted(dmaRead));
 
-  // array#0: i0(2) then c0(3).
+  // array#0: c0(2) only.
   ResourceId array{"array", 0};
   EXPECT_EQ(sched.head(array), 2u);
   sched.advance(array);
-  EXPECT_EQ(sched.head(array), 3u);
+  EXPECT_TRUE(sched.isExhausted(array));
 
-  // dma_write#0: st(4) only.
+  // dma_write#0: st(3) only.
   ResourceId dmaWrite{"dma_write", 0};
-  EXPECT_EQ(sched.head(dmaWrite), 4u);
+  EXPECT_EQ(sched.head(dmaWrite), 3u);
   sched.advance(dmaWrite);
   EXPECT_TRUE(sched.isExhausted(dmaWrite));
 

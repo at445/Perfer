@@ -26,6 +26,12 @@ struct JsonReader {
     return fail(key), 0;
   }
 
+  int64_t getIntOr(StringRef key, int64_t defaultValue) {
+    if (auto v = obj.getInteger(key))
+      return *v;
+    return defaultValue;
+  }
+
   bool getBool(StringRef key) {
     if (auto v = obj.getBoolean(key))
       return *v;
@@ -159,7 +165,8 @@ perf::targetAttrFromJsonConfig(StringRef filename,
           ar.getInt("tile_cols"), ar.getInt("pe_latency_cycles"),
           ar.getBool("input_skew"), ar.getBool("inter_tile_pipelined"),
           ar.getInt("acc_read_scale_cycles"),
-          ar.getInt("acc_read_act_cycles"));
+          ar.getInt("acc_read_act_cycles"),
+          ar.getIntOr("addr_setup_cycles", 0));
       if (!ar.ok)
         return failure();
       execAttrs.push_back(perf::ExecutorFamilyAttr::get(

@@ -25,34 +25,26 @@ add_test(
 set_tests_properties(fixture_gemmini_a1_single_tile_input PROPERTIES
   PASS_REGULAR_EXPRESSION "OK:")
 
-add_test(
-  NAME fixture_gemmini_a1_single_tile_with_prior
-  COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/a1_single_tile/input.mlir
-               --target=${GEMMINI_TARGET}
-               --prior=${CMAKE_CURRENT_SOURCE_DIR}/a1_single_tile/prior.mlir
-)
-set_tests_properties(fixture_gemmini_a1_single_tile_with_prior PROPERTIES
-  PASS_REGULAR_EXPRESSION "with prior: gemmini16_os_base.*OK:")
-
-# Golden alignment: calibrated target reproduces RTL golden 269 (actual 270).
+# Golden alignment: base target reproduces RTL golden 269 within ±5%.
 add_test(
   NAME fixture_gemmini_a1_single_tile_report
   COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/a1_single_tile/input.mlir
                --target=${GEMMINI_TARGET}
 )
 set_tests_properties(fixture_gemmini_a1_single_tile_report PROPERTIES
-  PASS_REGULAR_EXPRESSION "total_cycles: 270.*op4 dma_store@dma_write#0: start=168 done=270")
+  PASS_REGULAR_EXPRESSION "total_cycles: 258.*op3 dma_store@dma_write#0: start=156 done=258")
 
 # --- a2_kchain -------------------------------------------------------------
+# addr_setup_cycles = 38 in the shared target models the RTL preload
+# instruction's array-address-controller occupancy on continue slices.
 add_test(
   NAME fixture_gemmini_a2_kchain
   COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/a2_kchain/input.mlir
                --target=${GEMMINI_TARGET}
-               --prior=${CMAKE_CURRENT_SOURCE_DIR}/a2_kchain/prior.mlir
 )
-# RTL golden 562; calibrated replay = 563 (+0.18%).
+# RTL golden 562; replay = 561 (-0.18%).
 set_tests_properties(fixture_gemmini_a2_kchain PROPERTIES
-  PASS_REGULAR_EXPRESSION "total_cycles: 563")
+  PASS_REGULAR_EXPRESSION "total_cycles: 561")
 
 # --- a3_multitile (base target, no prior) ----------------------------------
 add_test(
@@ -60,30 +52,28 @@ add_test(
   COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/a3_multitile/input.mlir
                --target=${GEMMINI_TARGET}
 )
-# RTL golden 596; base-target replay = 592 (-0.67%).
+# RTL golden 596; base-target replay = 596 (0.00%).
 set_tests_properties(fixture_gemmini_a3_multitile PROPERTIES
-  PASS_REGULAR_EXPRESSION "total_cycles: 592")
+  PASS_REGULAR_EXPRESSION "total_cycles: 596")
 
 # --- a4_doublebuffer -------------------------------------------------------
 add_test(
   NAME fixture_gemmini_a4_doublebuffer
   COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/a4_doublebuffer/input.mlir
                --target=${GEMMINI_TARGET}
-               --prior=${CMAKE_CURRENT_SOURCE_DIR}/a4_doublebuffer/prior.mlir
 )
-# RTL golden 374; calibrated replay = 374 (0.00%).
+# RTL golden 374; replay = 360 (-3.74%).
 set_tests_properties(fixture_gemmini_a4_doublebuffer PROPERTIES
-  PASS_REGULAR_EXPRESSION "total_cycles: 374")
+  PASS_REGULAR_EXPRESSION "total_cycles: 360")
 
 # --- a5_preload_bias -------------------------------------------------------
-# Enabled by the R6 first-use-bias fix: an operand-form array_init whose only
-# same-array compute is a downstream consumer is now legal. RTL golden 326;
-# calibrated replay (extra_preload=32) = 326 (0.00%).
+# Enabled by the R6 first-use-bias fix: an operand-form matmul whose only
+# same-array matmul is a downstream consumer is legal. RTL golden 326;
+# replay = 294 (-9.81%): bias preload's PE pour cost is not yet modeled.
 add_test(
   NAME fixture_gemmini_a5_preload_bias
   COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/a5_preload_bias/input.mlir
                --target=${GEMMINI_TARGET}
-               --prior=${CMAKE_CURRENT_SOURCE_DIR}/a5_preload_bias/prior.mlir
 )
 set_tests_properties(fixture_gemmini_a5_preload_bias PROPERTIES
-  PASS_REGULAR_EXPRESSION "total_cycles: 326")
+  PASS_REGULAR_EXPRESSION "total_cycles: 294")

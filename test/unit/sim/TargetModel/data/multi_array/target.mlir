@@ -30,7 +30,7 @@ module attributes {perf.target = #perf.target<
                            input_skew = true,
                            inter_tile_pipelined = true,
                            acc_read_scale_cycles = 2,
-                           acc_read_act_cycles = 1>
+                           acc_read_act_cycles = 1, addr_setup_cycles = 0>
     >,
     #perf.executor<
       kind = "dma_read", count = 2,
