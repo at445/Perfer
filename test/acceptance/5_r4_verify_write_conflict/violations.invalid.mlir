@@ -25,7 +25,7 @@ module {
   }
 }
 
-// Two computes on different inputs but the same accumulator, with no token
+// Two matmuls on different inputs but the same accumulator, with no token
 // between them: both write the accumulator, an unordered write conflict.
 module {
   func.func @shared_accumulator(%A: memref<512xi8>, %B: memref<512xi8>,
@@ -47,25 +47,27 @@ module {
       bytes = 512, resource = #perf.res<"dma_read", 0>
     } : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 64, 32>>, !perf.token) -> !perf.token
 
-    %i0 = perf.array_init {
-      m = 16, n = 16, resource = #perf.res<"array", 0>
-    } : () -> !perf.token
-
-    %c0 = perf.compute %SA0, %SB, %ACC [%la0, %lb, %i0] {
-      m = 16, n = 16, k = 32, writeback = true,
+    %c0 = perf.matmul %SA0, %SB, %ACC [%la0, %lb] {
+      m = 16, n = 16, k = 32,
+      accumulate = "continue",
+      preload = "zeros",
+      writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<512xi8, #perf.space<"spad", 64, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
-         !perf.token, !perf.token, !perf.token) -> !perf.token
+         !perf.token, !perf.token) -> !perf.token
 
-    %c1 = perf.compute %SA1, %SB, %ACC [%la1, %lb, %i0] {
-      m = 16, n = 16, k = 32, writeback = true,
+    %c1 = perf.matmul %SA1, %SB, %ACC [%la1, %lb] {
+      m = 16, n = 16, k = 32,
+      accumulate = "continue",
+      preload = "zeros",
+      writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 32, 32>>,
          memref<512xi8, #perf.space<"spad", 64, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
-         !perf.token, !perf.token, !perf.token) -> !perf.token
+         !perf.token, !perf.token) -> !perf.token
 
     perf.fence [%c0, %c1]
     return
@@ -73,8 +75,8 @@ module {
 }
 
 // Buffer rotation missing the WAR token: the next rotation reloads buffer 0
-// while the previous compute on it may still be reading it. The load's write
-// conflicts with the compute's read, unordered.
+// while the previous matmul on it may still be reading it. The load's write
+// conflicts with the matmul's read, unordered.
 module {
   func.func @rotation_missing_war(%A: memref<1024xi8>, %B: memref<512xi8>,
                                   %SA0: memref<512xi8, #perf.space<"spad", 0, 32>>,
@@ -90,17 +92,16 @@ module {
       bytes = 512, resource = #perf.res<"dma_read", 0>
     } : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 64, 32>>, !perf.token) -> !perf.token
 
-    %i0 = perf.array_init {
-      m = 16, n = 16, resource = #perf.res<"array", 0>
-    } : () -> !perf.token
-
-    %c0 = perf.compute %SA0, %SB, %ACC [%la0, %lb, %i0] {
-      m = 16, n = 16, k = 32, writeback = true,
+    %c0 = perf.matmul %SA0, %SB, %ACC [%la0, %lb] {
+      m = 16, n = 16, k = 32,
+      accumulate = "fresh",
+      preload = "zeros",
+      writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<512xi8, #perf.space<"spad", 64, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
-         !perf.token, !perf.token, !perf.token) -> !perf.token
+         !perf.token, !perf.token) -> !perf.token
 
     // Reloads buffer 0 without waiting for c0: unordered WAR conflict.
     %la1 = perf.dma_load %A, %SA0 [%free] {
@@ -112,8 +113,8 @@ module {
   }
 }
 
-// Premature drain: dma_store reads the accumulator while a compute is still
-// accumulating into it. The store's read conflicts with the compute's
+// Premature drain: dma_store reads the accumulator while a matmul is still
+// accumulating into it. The store's read conflicts with the matmul's
 // write, unordered.
 module {
   func.func @premature_store(%A: memref<512xi8>, %B: memref<512xi8>, %C: memref<256xi32>,
@@ -130,17 +131,16 @@ module {
       bytes = 512, resource = #perf.res<"dma_read", 0>
     } : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 64, 32>>, !perf.token) -> !perf.token
 
-    %i0 = perf.array_init {
-      m = 16, n = 16, resource = #perf.res<"array", 0>
-    } : () -> !perf.token
-
-    %c0 = perf.compute %SA, %SB, %ACC [%la, %lb, %i0] {
-      m = 16, n = 16, k = 32, writeback = true,
+    %c0 = perf.matmul %SA, %SB, %ACC [%la, %lb] {
+      m = 16, n = 16, k = 32,
+      accumulate = "fresh",
+      preload = "zeros",
+      writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<512xi8, #perf.space<"spad", 64, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
-         !perf.token, !perf.token, !perf.token) -> !perf.token
+         !perf.token, !perf.token) -> !perf.token
 
     // Drains the accumulator without waiting for c0: unordered conflict.
     %st = perf.dma_store %ACC, %C [%free] {
@@ -152,9 +152,9 @@ module {
   }
 }
 
-// array_init with an operand reads the old partial sums while a previous
-// compute's writeback into the same accumulator has not completed. The
-// init's read conflicts with the compute's write, unordered.
+// matmul with preload = "bias" reads the old partial sums while a previous
+// matmul's writeback into the same accumulator has not completed. The
+// preload's D read conflicts with the earlier matmul's C write, unordered.
 module {
   func.func @init_races_writeback(%A: memref<512xi8>, %B: memref<512xi8>,
                                   %SA: memref<512xi8, #perf.space<"spad", 0, 32>>,
@@ -170,25 +170,32 @@ module {
       bytes = 512, resource = #perf.res<"dma_read", 0>
     } : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 64, 32>>, !perf.token) -> !perf.token
 
-    %i0 = perf.array_init {
-      m = 16, n = 16, resource = #perf.res<"array", 0>
-    } : () -> !perf.token
-
-    %c0 = perf.compute %SA, %SB, %ACC [%la, %lb, %i0] {
-      m = 16, n = 16, k = 32, writeback = true,
+    %c0 = perf.matmul %SA, %SB, %ACC [%la, %lb] {
+      m = 16, n = 16, k = 32,
+      accumulate = "fresh",
+      preload = "zeros",
+      writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<512xi8, #perf.space<"spad", 64, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
-         !perf.token, !perf.token, !perf.token) -> !perf.token
+         !perf.token, !perf.token) -> !perf.token
 
-    // Reads ACC without waiting for c0's writeback: unordered conflict.
-    %i1 = perf.array_init %ACC [%free] {
-      m = 16, n = 16,
+    // Reads ACC through its D operand without waiting for c0's writeback:
+    // unordered conflict.
+    %c1 = perf.matmul %SA, %SB, %ACC, %ACC [%free] {
+      m = 16, n = 16, k = 32,
+      accumulate = "fresh",
+      preload = "bias",
+      writeback = true,
       resource = #perf.res<"array", 0>
-    } : (memref<256xi32, #perf.space<"acc", 0, 16>>, !perf.token) -> !perf.token
+    } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
+         memref<512xi8, #perf.space<"spad", 64, 32>>,
+         memref<256xi32, #perf.space<"acc", 0, 16>>,
+         memref<256xi32, #perf.space<"acc", 0, 16>>,
+         !perf.token) -> !perf.token
 
-    perf.fence [%c0, %i1]
+    perf.fence [%c0, %c1]
     return
   }
 }

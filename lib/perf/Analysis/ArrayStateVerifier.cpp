@@ -25,13 +25,13 @@ void collectTokenDeps(Operation *op, SmallVectorImpl<Value> &deps) {
   }
 }
 
-/// Find the nearest PE-state-defining ancestor (array_init or compute)
+/// Find the nearest PE-state-defining ancestor (another perf.matmul)
 /// reachable from `op` along the token chain, per array resource.
 /// Returns the defining op, or nullptr when the chain runs out at a source
 /// (token.init / block arg) without ever establishing PE state.
 ///
 /// The search is bounded to the same array resource as `op`: PE state is
-/// per-array, so an init on a different array does not count.
+/// per-array, so a matmul on a different array does not count.
 Operation *peStateSource(Operation *op, StringRef arrayKind, int64_t arrayIndex,
                          const DenseMap<Value, Operation *> &tokenProducer) {
   SmallVector<Value> worklist;
@@ -40,7 +40,7 @@ Operation *peStateSource(Operation *op, StringRef arrayKind, int64_t arrayIndex,
   DenseSet<Operation *> visitedOps;
 
   // BFS/DFS backwards; the nearest state-defining op on ANY path is the
-  // provenance. Because the token order is a partial order, a compute's
+  // provenance. Because the token order is a partial order, a matmul's
   // PE state is well-defined only if EVERY backward path either hits a
   // state source first or never establishes one — but for a single array
   // resource the chain is expected to be linear through it, so we report
@@ -56,13 +56,9 @@ Operation *peStateSource(Operation *op, StringRef arrayKind, int64_t arrayIndex,
     if (!visitedOps.insert(producer).second)
       continue;
 
-    if (auto init = dyn_cast<ArrayInitOp>(producer)) {
-      if (init.getResource().getKind() == arrayKind &&
-          init.getResource().getIndex() == arrayIndex)
-        return producer;
-    } else if (auto compute = dyn_cast<ComputeOp>(producer)) {
-      if (compute.getResource().getKind() == arrayKind &&
-          compute.getResource().getIndex() == arrayIndex)
+    if (auto matmul = dyn_cast<MatmulOp>(producer)) {
+      if (matmul.getResource().getKind() == arrayKind &&
+          matmul.getResource().getIndex() == arrayIndex)
         return producer;
     }
     collectTokenDeps(producer, worklist);
@@ -71,8 +67,7 @@ Operation *peStateSource(Operation *op, StringRef arrayKind, int64_t arrayIndex,
 }
 
 /// Is `ancestor`'s result token reachable from `op` along the token chain,
-/// i.e. is `ancestor` ordered before `op`? Used to tell whether a compute is a
-/// downstream consumer of an init's freshly-established PE state.
+/// i.e. is `ancestor` ordered before `op`?
 bool isTokenAncestor(Operation *ancestor, Operation *op,
                      const DenseMap<Value, Operation *> &tokenProducer) {
   SmallVector<Value> worklist;
@@ -100,83 +95,60 @@ llvm::LogicalResult verifyArrayState(ModuleOp module) {
 
   DenseMap<Value, Operation *> tokenProducer;
   module.walk([&](Operation *op) {
-    if (isa<DmaLoadOp, DmaStoreOp, ArrayInitOp, ComputeOp>(op))
+    if (isa<DmaLoadOp, DmaStoreOp, MatmulOp>(op))
       tokenProducer[op->getResult(0)] = op;
   });
 
-  module.walk([&](ComputeOp compute) {
-    StringRef kind = compute.getResource().getKind();
-    int64_t index = compute.getResource().getIndex();
+  // R6 provenance: accumulate = "continue" must trace back to another
+  // matmul on the same array resource along the token chain.
+  module.walk([&](MatmulOp matmul) {
+    if (matmul.getAccumulate() != "continue")
+      return;
 
-    Operation *source = peStateSource(compute, kind, index, tokenProducer);
+    StringRef kind = matmul.getResource().getKind();
+    int64_t index = matmul.getResource().getIndex();
+
+    Operation *source = peStateSource(matmul, kind, index, tokenProducer);
     if (!source) {
       failed = true;
-      compute.emitError()
-          << "R6: compute accumulates onto PE state of unknown origin on '"
+      matmul.emitError()
+          << "R6: matmul accumulates onto PE state of unknown origin on '"
           << kind << "#" << index
-          << "': no array_init or earlier compute is reachable along the "
-             "token chain";
+          << "': no earlier matmul is reachable along the token chain";
     }
   });
 
-  // R6 WAR: an array_init that reads old partial sums (operand form)
-  // overwrites the PE registers, so it must be ordered after the previous
-  // tile's writeback. The ordering is checked structurally: the operand
-  // region's producer must be ordered before this init via the token
-  // chain. A writeback-producing compute that is NOT ordered before the
-  // init is a violation.
-  //
-  // But the operand may also be an independent *bias* (spec §148: "partial
-  // sums OR a bias"). A bias preload does not read any prior tile's PE state,
-  // so it needs no preceding compute — the WAR hazard only exists when there
-  // IS earlier PE state on this array that the init could clobber. We therefore
-  // only flag an init when some compute exists on the array but is NOT ordered
-  // before it; a first-use bias preload (no compute anywhere on the array) is
-  // legal.
-  module.walk([&](ArrayInitOp init) {
-    if (!init.getDst())
-      return; // zero-fill form: no SRAM read, no WAR hazard
-
-    StringRef kind = init.getResource().getKind();
-    int64_t index = init.getResource().getIndex();
-
-    // Find the most recent compute on this array that could have produced
-    // the partial sums being read; it must be ordered before this init.
-    Operation *source = peStateSource(init, kind, index, tokenProducer);
-    if (source && isa<ComputeOp>(source)) {
-      // The init reads the state that `source` produced; the token chain
-      // guarantees the ordering already (source is reachable), so this is
-      // satisfied by construction. The violation we must catch is the
-      // opposite: an init that has NO path back to the compute whose
-      // state it claims to read — i.e., the compute is unordered. That
-      // case is when peStateSource finds nothing on the array.
+  // R6 WAR: a matmul with accumulate = "fresh" overwrites the PE
+  // registers. Any other matmul on the same array that is unordered w.r.t.
+  // this one (neither a token ancestor nor a token descendant) is a WAR
+  // violation: its writeback may not have completed when this preload
+  // clobbers the resident state. accumulate = "continue" slices are
+  // exempt — carrying the resident accumulator is the point of the K chain.
+  module.walk([&](MatmulOp matmul) {
+    if (matmul.getAccumulate() != "fresh")
       return;
-    }
 
-    // No compute is reachable before this init along the token chain. The WAR
-    // hazard is only real if some compute on this array is *unordered* w.r.t.
-    // the init — i.e. it neither precedes the init (already ruled out by
-    // peStateSource) nor consumes the init's fresh PE state downstream. A
-    // compute that is a token descendant of the init reads the state the init
-    // just wrote, which is fine (e.g. a first-use bias preload feeding the
-    // very compute that consumes it). Flag only genuinely unordered computes.
-    bool hasUnorderedCompute = false;
-    module.walk([&](ComputeOp compute) {
-      if (compute.getResource().getKind() != kind ||
-          compute.getResource().getIndex() != index)
+    StringRef kind = matmul.getResource().getKind();
+    int64_t index = matmul.getResource().getIndex();
+
+    module.walk([&](MatmulOp other) {
+      if (other == matmul)
         return;
-      if (isTokenAncestor(init, compute, tokenProducer))
-        return; // compute is downstream of this init — it reads our state
-      hasUnorderedCompute = true;
+      if (other.getResource().getKind() != kind ||
+          other.getResource().getIndex() != index)
+        return;
+      if (isTokenAncestor(other, matmul, tokenProducer))
+        return; // other is ordered before this preload: safe
+      if (isTokenAncestor(matmul, other, tokenProducer))
+        return; // other consumes our freshly seeded state: safe
+      failed = true;
+      matmul.emitError()
+          << "R6: matmul with accumulate = 'fresh' overwrites PE state on '"
+          << kind << "#" << index
+          << "' but another matmul on that array is not ordered w.r.t. it "
+             "along the token chain (WAR: the previous writeback must "
+             "complete first)";
     });
-    if (!hasUnorderedCompute)
-      return; // first use / bias preload: no clobberable PE state
-
-    failed = true;
-    init.emitError()
-        << "R6: array_init reads PE state from '" << kind << "#"
-        << index << "' but a compute on that array is not ordered before it "
-           "along the token chain (WAR: the writeback must complete first)";
   });
 
   return failed ? failure() : success();

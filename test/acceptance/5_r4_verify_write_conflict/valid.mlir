@@ -49,24 +49,26 @@ module {
       bytes = 512, resource = #perf.res<"dma_read", 0>
     } : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 64, 32>>, !perf.token) -> !perf.token
 
-    %i0 = perf.array_init {
-      m = 16, n = 16, resource = #perf.res<"array", 0>
-    } : () -> !perf.token
-
-    %c0 = perf.compute %SA0, %SB, %ACC [%la0, %lb, %i0] {
-      m = 16, n = 16, k = 32, writeback = true,
+    %c0 = perf.matmul %SA0, %SB, %ACC [%la0, %lb] {
+      m = 16, n = 16, k = 32,
+      accumulate = "fresh",
+      preload = "zeros",
+      writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<512xi8, #perf.space<"spad", 64, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
-         !perf.token, !perf.token, !perf.token) -> !perf.token
+         !perf.token, !perf.token) -> !perf.token
 
     %la1 = perf.dma_load %A, %SA1 [%free] {
       bytes = 512, resource = #perf.res<"dma_read", 0>
     } : (memref<1024xi8>, memref<512xi8, #perf.space<"spad", 32, 32>>, !perf.token) -> !perf.token
 
-    %c1 = perf.compute %SA1, %SB, %ACC [%la1, %lb, %c0] {
-      m = 16, n = 16, k = 32, writeback = true,
+    %c1 = perf.matmul %SA1, %SB, %ACC [%la1, %lb, %c0] {
+      m = 16, n = 16, k = 32,
+      accumulate = "continue",
+      preload = "zeros",
+      writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 32, 32>>,
          memref<512xi8, #perf.space<"spad", 64, 32>>,

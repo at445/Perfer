@@ -64,7 +64,7 @@ llvm::LogicalResult verifyScheduleLegality(ModuleOp module) {
   int64_t programPoint = 0;
 
   module.walk([&](Operation *op) {
-    if (isa<DmaLoadOp, DmaStoreOp, ArrayInitOp, ComputeOp>(op)) {
+    if (isa<DmaLoadOp, DmaStoreOp, MatmulOp>(op)) {
       tokenProducer[op->getResult(0)] = op;
       if (auto nameAttr = op->getAttrOfType<StringAttr>("sched_name")) {
         StringRef name = nameAttr.getValue();

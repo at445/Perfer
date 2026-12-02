@@ -199,66 +199,73 @@ def Perf_DmaStoreOp : Perf_MemEffectOp<"dma_store"> {
 }
 
 //===----------------------------------------------------------------------===//
-// perf.array_init
+// perf.matmul
 //===----------------------------------------------------------------------===//
 
-def Perf_ArrayInitOp : Perf_MemEffectOp<"array_init",
+def Perf_MatmulOp : Perf_MemEffectOp<"matmul",
     [AttrSizedOperandSegments]> {
-  let summary = "Initialize the array's PE accumulator register state.";
+  let summary = "One systolic-array instruction-pair fused into a single op.";
   let description = [{
-    Establishes the initial state of the PE accumulator registers.
-    The memref operand is Optional:
+    Combines the preload phase (fill B/D into the PE weight/accumulator
+    slots), the compute phase (stream A past the resident weights,
+    accumulating into the PE registers), and an optional writeback phase
+    (drain the PE registers to SRAM) into one array occupancy. Replaces
+    the old array_init + compute pair.
 
-    - No operand: synthesizes zeros (zero-fill path). Does not read SRAM,
-      declares no Read effect, and produces no RAW edge.
-    - With operand: reads the old partial sums / bias in that region into
-      the PE registers, producing an acc bank read.
-  }];
-  let arguments = (ins
-    Optional<AnyMemRef>:$dst,
-    Variadic<Perf_TokenOperand>:$deps,
-    I64Attr:$m,
-    I64Attr:$n,
-    Perf_ResRefAttr:$resource,
-    OptionalAttr<StrAttr>:$sched_name
-  );
-  let results = (outs Perf_TokenType:$token);
-  let assemblyFormat = [{
-    ($dst^)? (`[` $deps^ `]`)? attr-dict `:` functional-type(operands, results)
-  }];
-  let hasVerifier = 1;
-}
+    `accumulate`: "fresh" — the resident accumulator is seeded by the
+    preload phase (zeros, or the D operand when preload = "bias");
+    "continue" — the resident accumulator carries over from the previous
+    matmul along the token chain.
 
-//===----------------------------------------------------------------------===//
-// perf.compute
-//===----------------------------------------------------------------------===//
+    `preload`: "zeros" — D is synthesized by hardware, no SRAM read;
+    "bias" — the D operand flows in from SRAM, producing an acc bank
+    read.
 
-def Perf_ComputeOp : Perf_MemEffectOp<"compute"> {
-  let summary = "One array compute step of a tiled matmul.";
-  let description = [{
-    Always accumulates onto the array's current PE state (PE += A x B).
-    The PE state must be established by a perf.array_init or a previous
-    perf.compute, traceable along the token chain (R6). Compute never
-    reads the C bank: C reads happen only in array_init (operand form),
-    C writes only in the writeback phase.
+    `writeback`: whether this instruction includes a final writeback
+    phase (PE registers → SRAM).
+
+    `activation`: optional output transform applied during writeback.
+    Only meaningful when writeback = true.
+
+    `scale`: optional accType → inputType scaling factor. Only
+    meaningful when writeback = true.
+
+    `dataflow`: optional override of the configured fixed dataflow.
+
+    Operands: A and B come from spad space; C is the accumulate target in
+    acc space (always present, whether or not this instruction carries the
+    writeback phase); optional D (bias/preload source) comes from acc
+    space and appears after C in the operand list — trailing position
+    keeps the parser unambiguous when D is absent. The no-D-operand form
+    (preload = "zeros") declares no Read effect on D and produces no
+    RAW edge.
   }];
   let arguments = (ins
     AnyMemRef:$a,
     AnyMemRef:$b,
     AnyMemRef:$c,
+    Optional<AnyMemRef>:$d,
     Variadic<Perf_TokenOperand>:$deps,
     I64Attr:$m,
     I64Attr:$n,
     I64Attr:$k,
+    StrAttr:$accumulate,
+    StrAttr:$preload,
     BoolAttr:$writeback,
+    OptionalAttr<StrAttr>:$activation,
+    OptionalAttr<F32Attr>:$scale,
+    OptionalAttr<StrAttr>:$dataflow,
     Perf_ResRefAttr:$resource,
     OptionalAttr<StrAttr>:$sched_name
   );
   let results = (outs Perf_TokenType:$token);
   let assemblyFormat = [{
-    $a `,` $b `,` $c (`[` $deps^ `]`)? attr-dict `:` functional-type(operands, results)
+    $a `,` $b `,` $c (`,` $d^)? (`[` $deps^ `]`)?
+      attr-dict `:` functional-type(operands, results)
   }];
   let hasVerifier = 1;
+  // C++ getEffects: Read on a, b; Read on d when present;
+  // Write on c.
 }
 
 //===----------------------------------------------------------------------===//

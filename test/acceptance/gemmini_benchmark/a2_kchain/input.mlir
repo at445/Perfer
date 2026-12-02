@@ -13,8 +13,9 @@
 //   mvout C
 //
 // Perfer mapping: the PE accumulation state is carried along the token chain
-// (R6). slice 0's array_init establishes zeros; each compute accumulates onto
-// it (PE += A·B). Intermediate slices use writeback=false (partial sum stays
+// (R6). slice 0's matmul seeds the PEs with zeros (accumulate = "fresh");
+// each later slice accumulates onto it (accumulate = "continue", PE += A·B).
+// Intermediate slices use writeback=false (partial sum stays
 // in the PEs, Gemmini's GARBAGE target); the last slice uses writeback=true.
 module {
 
@@ -58,32 +59,39 @@ module {
 
     // Slice 0: seed the PEs with zeros, then A0·B0 (no writeback — partial sum
     // stays in the array, Gemmini's GARBAGE target).
-    %p0 = perf.array_init {m = 16, n = 16, resource = #perf.res<"array", 0>} : () -> !perf.token
-    %c_0 = perf.compute %a0, %b0, %c0 [%la0, %lb0, %p0] {
-      m = 16, n = 16, k = 16, writeback = false, resource = #perf.res<"array", 0>
+    %c_0 = perf.matmul %a0, %b0, %c0 [%la0, %lb0] {
+      m = 16, n = 16, k = 16,
+      accumulate = "fresh", preload = "zeros", writeback = false,
+      resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<512xi8, #perf.space<"spad", 128, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
-         !perf.token, !perf.token, !perf.token) -> !perf.token
+         !perf.token, !perf.token) -> !perf.token
 
     // Slices 1..2: accumulate onto the PE state (token chain carries it, R6).
-    %c_1 = perf.compute %a1, %b1, %c0 [%la1, %lb1, %c_0] {
-      m = 16, n = 16, k = 16, writeback = false, resource = #perf.res<"array", 0>
+    %c_1 = perf.matmul %a1, %b1, %c0 [%la1, %lb1, %c_0] {
+      m = 16, n = 16, k = 16,
+      accumulate = "continue", preload = "zeros", writeback = false,
+      resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 32, 32>>,
          memref<512xi8, #perf.space<"spad", 160, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
          !perf.token, !perf.token, !perf.token) -> !perf.token
 
-    %c_2 = perf.compute %a2, %b2, %c0 [%la2, %lb2, %c_1] {
-      m = 16, n = 16, k = 16, writeback = false, resource = #perf.res<"array", 0>
+    %c_2 = perf.matmul %a2, %b2, %c0 [%la2, %lb2, %c_1] {
+      m = 16, n = 16, k = 16,
+      accumulate = "continue", preload = "zeros", writeback = false,
+      resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 64, 32>>,
          memref<512xi8, #perf.space<"spad", 192, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
          !perf.token, !perf.token, !perf.token) -> !perf.token
 
     // Slice 3: final accumulation with writeback to C.
-    %c_3 = perf.compute %a3, %b3, %c0 [%la3, %lb3, %c_2] {
-      m = 16, n = 16, k = 16, writeback = true, resource = #perf.res<"array", 0>
+    %c_3 = perf.matmul %a3, %b3, %c0 [%la3, %lb3, %c_2] {
+      m = 16, n = 16, k = 16,
+      accumulate = "continue", preload = "zeros", writeback = true,
+      resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 96, 32>>,
          memref<512xi8, #perf.space<"spad", 224, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,

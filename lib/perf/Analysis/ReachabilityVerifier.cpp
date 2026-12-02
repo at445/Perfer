@@ -87,7 +87,7 @@ llvm::LogicalResult verifyReachability(ModuleOp module,
                                        const TargetModel &target) {
   bool failed = false;
   module.walk([&](Operation *op) {
-    if (isa<DmaLoadOp, DmaStoreOp, ArrayInitOp, ComputeOp>(op)) {
+    if (isa<DmaLoadOp, DmaStoreOp, MatmulOp>(op)) {
       if (::mlir::failed(verifyOp(op, target)))
         failed = true;
     }

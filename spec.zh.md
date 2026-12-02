@@ -170,7 +170,7 @@ verifier 检查两件事：`rows` 是否等于 memref shape × 元素宽度 ÷ �
 - `scale`：可选，accType → inputType 的缩放因子，默认 1.0。仅在 `writeback = true` 时生效。
 - `dataflow`：可选。省略时取配置的固定 dataflow；显式给出时，值必须是配置的 `supported_dataflows` 之一。
 
-operand：`A` 和 `B` 来自 spad space；可选的 `D` operand（bias/preload 源）和 `C` 结果来自 acc space。无 D operand 的形态（`preload = "zeros"`）不声明对 D 的 Read effect，也不产生 RAW 边。
+operand：`A` 和 `B` 来自 spad space；`C` 结果来自 acc space。可选的 `D` operand（bias/preload 源）可来自任意已声明的 memory space——Gemmini 的 `preload(D, C)` 从 spad 读 int8 bias tile，而经典的部分和 preload 从 acc 读。bank 归属由 D 自己的 `#perf.space` 行区间推导，demand 按其 space 的几何生成。无 D operand 的形态（`preload = "zeros"`）不声明对 D 的 Read effect，也不产生 RAW 边。
 
 执行语义：驻留的 PE 累加器先由 preload 相位播种（`zeros`，或 `preload = "bias"` 且 `accumulate = "fresh"` 时的 D operand），随后 compute 相位累加 `PE += A × B`。当 `accumulate = "continue"` 时，驻留累加器是 token 链上上一个 `matmul` 的结果，其来源必须可追溯（规则 R6）。
 
@@ -274,7 +274,7 @@ token 偏序必须无环，包括 `iter_args` 的携带边。
 - `accumulate = "fresh"` 时，来源是它自己的 preload 相位（D operand 或合成的 zeros），自包含，永远合法；
 - `accumulate = "continue"` 时，沿 token 链回溯必须到达同一阵列资源上的另一个 `perf.matmul`。不允许在来源未知的阵列寄存器状态上累加。
 
-此外，preload 相位会覆写 PE 寄存器状态的 `matmul`（`accumulate = "fresh"`）必须与上一个 tile 的 writeback 排序：writeback 必须先于 preload 完成。这个 WAR 依赖由 token 偏序承载，缺失即拒绝。K 链（`accumulate = "continue"` 的各切片）在其自身切片之间豁免此项 WAR 检查，因为驻留累加器正是 K 链的意义所在。
+此外，`accumulate = "fresh"` 的 matmul 会覆写 PE 寄存器，因此同阵列上与之偏序不可比的任何其他 matmul 都构成 WAR 违例：对方的 writeback 尚未完成，preload 就冲掉了驻留状态。这一静态检查在 straight-line IR 下是精确的；对 `scf.for` 的 `iter_args` 携带边（K 链跨迭代回溯）的覆盖依赖动态 token 分析与稳态快进，作为专项后续完成。
 
 ### 规则与调度
 

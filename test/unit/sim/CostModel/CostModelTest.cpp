@@ -32,9 +32,9 @@ protected:
             readFile(dataDir + "/program.mlir"), &context));
     ASSERT_TRUE(module && module->get());
     ExecutionView built = ExecutionView::build(**module);
-    // token_chain fixture: la(0) lb(1) i0(2) c0(3) st(4).
+    // token_chain fixture: la(0) lb(1) c0(2) st(3).
     ops = llvm::to_vector(built.ops());
-    ASSERT_EQ(ops.size(), 5u);
+    ASSERT_EQ(ops.size(), 4u);
   }
 
   std::unique_ptr<TargetModel> target;
@@ -97,7 +97,7 @@ TEST_F(CostModelTest, DmaLoadQuote) {
 
 TEST_F(CostModelTest, DmaStoreQuote) {
   DmaCostModel model(*target);
-  auto est = model.evaluate(ops[4]); // st: 1024 B from acc rows [0,16)
+  auto est = model.evaluate(ops[3]); // st: 1024 B from acc rows [0,16)
   ASSERT_TRUE(est.has_value());
 
   // Mirror of DmaLoadQuote with the directions flipped (bus Write, bank
@@ -217,75 +217,19 @@ module {
 }
 
 //===----------------------------------------------------------------------===//
-// SystolicOsCostModel: array_init
+// SystolicOsCostModel: matmul
 //===----------------------------------------------------------------------===//
 
-TEST_F(CostModelTest, ArrayInitZeroSynthesis) {
+TEST_F(CostModelTest, MatmulQuoteZeroPreloadWriteback) {
   SystolicOsCostModel model(*target);
-  auto est = model.evaluate(ops[2]); // i0: operandless, m=n=16
+  auto est = model.evaluate(ops[2]); // c0: fresh/zeros, m=n=16, k=32, writeback
   ASSERT_TRUE(est.has_value());
 
-  // 16x16 i32 partial sums = 16 acc rows (64 B each) / 4 banks = 4. The
-  // operandless form synthesizes zeros through the zero-writer path: a
-  // single acc write CycleDemand (Role::ZeroWriter so a DMA store can
-  // preempt it), no SRAM read.
-  const std::string expected =
-      "quote lower_bound=4\n"
-      "  phase init nominal=4\n"
-      "    block_follow array#0 tag=array\n"
-      "    cycle acc_bank#0.wr write span=4 tag=fill role=zero_writer\n";
-  EXPECT_EQ(est->str(), expected);
-}
-
-// The operand form pours partial sums: reads the acc bank as "execute",
-// one row-request per m row, and is the only C read in the dialect.
-TEST_F(CostModelTest, ArrayInitPartialSumsReadsAcc) {
-  const char *text = R"mlir(
-module {
-  func.func @main(%ACC: memref<256xi32, #perf.space<"acc", 0, 16>>) {
-    %i0 = perf.array_init %ACC {
-      m = 16, n = 16,
-      resource = #perf.res<"array", 0>
-    } : (memref<256xi32, #perf.space<"acc", 0, 16>>) -> !perf.token
-    perf.fence [%i0]
-    return
-  }
-}
-)mlir";
-  auto mod = parseSourceString<ModuleOp>(text, &context);
-  ASSERT_TRUE(mod);
-  auto func2 = cast<func::FuncOp>(
-      *mod->getBody()->getOperations().begin());
-  auto initOp = cast<ArrayInitOp>(&func2.getBody().front().front());
-
-  SystolicOsCostModel model(*target);
-  auto est = model.evaluate(initOp.getOperation());
-  ASSERT_TRUE(est.has_value());
-
-  // m = 16 rows over 4 banks = 4 rows/bank at 64 B port width -> span 4
-  // per bank; banks serve in parallel, nominal = 4. demands[0] is the
-  // array the fill rides on, then one acc read per bank (Role::Execute,
-  // the only C read in the dialect).
-  const std::string expected =
-      "quote lower_bound=4\n"
-      "  phase init nominal=4\n"
-      "    block_follow array#0 tag=array\n"
-      "    cycle acc_bank#0.rd read span=4 tag=fill role=execute\n"
-      "    cycle acc_bank#1.rd read span=4 tag=fill role=execute\n"
-      "    cycle acc_bank#2.rd read span=4 tag=fill role=execute\n"
-      "    cycle acc_bank#3.rd read span=4 tag=fill role=execute\n";
-  EXPECT_EQ(est->str(), expected);
-}
-
-//===----------------------------------------------------------------------===//
-// SystolicOsCostModel: compute
-//===----------------------------------------------------------------------===//
-
-TEST_F(CostModelTest, ComputeQuote) {
-  SystolicOsCostModel model(*target);
-  auto est = model.evaluate(ops[3]); // c0: m=n=16, k=32, writeback
-  ASSERT_TRUE(est.has_value());
-
+  // preload: zero synthesis writes the PE accumulators through the
+  //         zero-writer path: 16x16 i32 partial sums = 16 acc rows (64 B
+  //         each) / 4 banks = 4 rows/bank -> span 4. A single acc write
+  //         CycleDemand (Role::ZeroWriter so a DMA store can preempt it),
+  //         no SRAM read.
   // input:  A(0,32) + B(32,32), each 32 rows / 4 banks = 8 rows/bank at
   //         the 16 B spad port -> span 8 per bank. All four A ports come
   //         first, then all four B ports (the cost model emits A then B).
@@ -294,9 +238,12 @@ TEST_F(CostModelTest, ComputeQuote) {
   //         span 4 per bank; nominal = max(n=16, 4) + acc_read_scale(2) +
   //         acc_read_act(1) = 19.
   // tail:   pure time tail, calibration zero -> nominal 0, no demands.
-  // lower bound = 47 + 19 + 0 = 66.
+  // lower bound = 4 + 47 + 19 + 0 = 70.
   const std::string expected =
-      "quote lower_bound=66\n"
+      "quote lower_bound=70\n"
+      "  phase preload nominal=4\n"
+      "    block_follow array#0 tag=array\n"
+      "    cycle acc_bank#0.wr write span=4 tag=fill role=zero_writer\n"
       "  phase input nominal=47\n"
       "    block_follow array#0 tag=array\n"
       "    cycle spad_bank#0.rd read span=8 tag=A role=execute\n"
@@ -316,15 +263,81 @@ TEST_F(CostModelTest, ComputeQuote) {
   EXPECT_EQ(est->str(), expected);
 }
 
-// writeback = false drops the writeback phase.
-TEST_F(CostModelTest, ComputeWithoutWriteback) {
+// preload = "bias" pours partial sums: reads the acc bank as "execute",
+// one row-request per m row, and is the only C read in the dialect.
+TEST_F(CostModelTest, MatmulBiasPreloadReadsAcc) {
   const char *text = R"mlir(
 module {
   func.func @main(%SA: memref<512xi8, #perf.space<"spad", 0, 32>>,
                   %SB: memref<512xi8, #perf.space<"spad", 32, 32>>,
                   %ACC: memref<256xi32, #perf.space<"acc", 0, 16>>) {
-    %c0 = perf.compute %SA, %SB, %ACC {
+    %c0 = perf.matmul %SA, %SB, %ACC, %ACC {
       m = 16, n = 16, k = 16,
+      accumulate = "fresh",
+      preload = "bias",
+      writeback = false,
+      resource = #perf.res<"array", 0>
+    } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
+         memref<512xi8, #perf.space<"spad", 32, 32>>,
+         memref<256xi32, #perf.space<"acc", 0, 16>>,
+         memref<256xi32, #perf.space<"acc", 0, 16>>) -> !perf.token
+    perf.fence [%c0]
+    return
+  }
+}
+)mlir";
+  auto mod = parseSourceString<ModuleOp>(text, &context);
+  ASSERT_TRUE(mod);
+  auto func2 = cast<func::FuncOp>(
+      *mod->getBody()->getOperations().begin());
+  auto matmulOp = cast<MatmulOp>(&func2.getBody().front().front());
+
+  SystolicOsCostModel model(*target);
+  auto est = model.evaluate(matmulOp.getOperation());
+  ASSERT_TRUE(est.has_value());
+
+  // preload: bias pours the D operand from acc; m = 16 rows over 4 banks
+  //         = 4 rows/bank at 64 B port width -> span 4 per bank; banks
+  //         serve in parallel, nominal = 4. demands[0] is the array the
+  //         fill rides on, then one acc read per bank (Role::Execute, the
+  //         only C read in the dialect).
+  // input:  k = 16 -> skew window m + k - 1 = 31 -> nominal 31.
+  // writeback = false drops the writeback phase.
+  // lower bound = 4 + 31 + 0 = 35.
+  const std::string expected =
+      "quote lower_bound=35\n"
+      "  phase preload nominal=4\n"
+      "    block_follow array#0 tag=array\n"
+      "    cycle acc_bank#0.rd read span=4 tag=fill role=execute\n"
+      "    cycle acc_bank#1.rd read span=4 tag=fill role=execute\n"
+      "    cycle acc_bank#2.rd read span=4 tag=fill role=execute\n"
+      "    cycle acc_bank#3.rd read span=4 tag=fill role=execute\n"
+      "  phase input nominal=31\n"
+      "    block_follow array#0 tag=array\n"
+      "    cycle spad_bank#0.rd read span=8 tag=A role=execute\n"
+      "    cycle spad_bank#1.rd read span=8 tag=A role=execute\n"
+      "    cycle spad_bank#2.rd read span=8 tag=A role=execute\n"
+      "    cycle spad_bank#3.rd read span=8 tag=A role=execute\n"
+      "    cycle spad_bank#0.rd read span=8 tag=B role=execute\n"
+      "    cycle spad_bank#1.rd read span=8 tag=B role=execute\n"
+      "    cycle spad_bank#2.rd read span=8 tag=B role=execute\n"
+      "    cycle spad_bank#3.rd read span=8 tag=B role=execute\n"
+      "  phase tail nominal=0\n";
+  EXPECT_EQ(est->str(), expected);
+}
+
+// accumulate = "continue" skips the preload phase (addr_setup is zero on
+// this target); writeback = false drops the writeback phase.
+TEST_F(CostModelTest, MatmulContinueWithoutWriteback) {
+  const char *text = R"mlir(
+module {
+  func.func @main(%SA: memref<512xi8, #perf.space<"spad", 0, 32>>,
+                  %SB: memref<512xi8, #perf.space<"spad", 32, 32>>,
+                  %ACC: memref<256xi32, #perf.space<"acc", 0, 16>>) {
+    %c0 = perf.matmul %SA, %SB, %ACC {
+      m = 16, n = 16, k = 16,
+      accumulate = "continue",
+      preload = "zeros",
       writeback = false,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
@@ -339,15 +352,16 @@ module {
   ASSERT_TRUE(mod);
   auto func3 = cast<func::FuncOp>(
       *mod->getBody()->getOperations().begin());
-  auto computeOp = cast<ComputeOp>(&func3.getBody().front().front());
+  auto matmulOp = cast<MatmulOp>(&func3.getBody().front().front());
 
   SystolicOsCostModel model(*target);
-  auto est = model.evaluate(computeOp.getOperation());
+  auto est = model.evaluate(matmulOp.getOperation());
   ASSERT_TRUE(est.has_value());
 
-  // writeback = false drops the writeback phase: only input + tail.
-  // k = 16 -> each A/B operand is 32 rows / 4 banks = 8 rows/bank, span 8;
-  // skew window m + k - 1 = 16 + 16 - 1 = 31 -> nominal 31.
+  // continue skips the preload phase; writeback = false drops the
+  // writeback phase: only input + tail. k = 16 -> each A/B operand is 32
+  // rows / 4 banks = 8 rows/bank, span 8; skew window m + k - 1 =
+  // 16 + 16 - 1 = 31 -> nominal 31.
   const std::string expected =
       "quote lower_bound=31\n"
       "  phase input nominal=31\n"
@@ -370,8 +384,7 @@ module {
 
 TEST_F(CostModelTest, EvaluateOpDispatch) {
   EXPECT_EQ(evaluateOp(ops[0], *target)->phases[0].name, "issue");
-  EXPECT_EQ(evaluateOp(ops[2], *target)->phases[0].name, "init");
-  EXPECT_EQ(evaluateOp(ops[3], *target)->phases[0].name, "input");
+  EXPECT_EQ(evaluateOp(ops[2], *target)->phases[0].name, "preload");
 }
 
 TEST_F(CostModelTest, RoleNames) {

@@ -1,5 +1,5 @@
-// A small program exercising all four executor ops with a token chain.
-// Load A and B into spad, init + compute on the array, store the result.
+// A small program exercising all executor ops with a token chain.
+// Load A and B into spad, matmul on the array, store the result.
 module {
   func.func @main(%A: memref<512xi8>, %B: memref<512xi8>, %C: memref<256xi32>,
                   %SA: memref<512xi8, #perf.space<"spad", 0, 32>>,
@@ -17,19 +17,18 @@ module {
       resource = #perf.res<"dma_read", 0>
     } : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 32, 32>>, !perf.token) -> !perf.token
 
-    %i0 = perf.array_init {
-      m = 16, n = 16,
-      resource = #perf.res<"array", 0>
-    } : () -> !perf.token
-
-    %c0 = perf.compute %SA, %SB, %ACC [%la, %lb, %i0] {
+    // Fused matmul: zero preload (fresh) + compute + writeback, one array
+    // occupancy. Replaces the old array_init + compute pair.
+    %c0 = perf.matmul %SA, %SB, %ACC [%la, %lb] {
       m = 16, n = 16, k = 32,
+      accumulate = "fresh",
+      preload = "zeros",
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<512xi8, #perf.space<"spad", 32, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
-         !perf.token, !perf.token, !perf.token) -> !perf.token
+         !perf.token, !perf.token) -> !perf.token
 
     %st = perf.dma_store %ACC, %C [%c0] {
       bytes = 1024,

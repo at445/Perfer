@@ -15,23 +15,24 @@ module {
       bytes = 512, resource = #perf.res<"dma_read", 0>
     } : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 32, 32>>, !perf.token) -> !perf.token
 
-    // PE state origin: zero-fill init.
-    %i0 = perf.array_init {
-      m = 16, n = 16, resource = #perf.res<"array", 0>
-    } : () -> !perf.token
-
-    // First tile: state comes from i0.
-    %c0 = perf.compute %SA, %SB, %ACC [%la, %lb, %i0] {
-      m = 16, n = 16, k = 32, writeback = false,
+    // First tile: fresh accumulation with zero preload.
+    %c0 = perf.matmul %SA, %SB, %ACC [%la, %lb] {
+      m = 16, n = 16, k = 32,
+      accumulate = "fresh",
+      preload = "zeros",
+      writeback = false,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<512xi8, #perf.space<"spad", 32, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
-         !perf.token, !perf.token, !perf.token) -> !perf.token
+         !perf.token, !perf.token) -> !perf.token
 
     // Second tile accumulates onto c0's state: provenance is c0.
-    %c1 = perf.compute %SA, %SB, %ACC [%la, %lb, %c0] {
-      m = 16, n = 16, k = 32, writeback = true,
+    %c1 = perf.matmul %SA, %SB, %ACC [%la, %lb, %c0] {
+      m = 16, n = 16, k = 32,
+      accumulate = "continue",
+      preload = "zeros",
+      writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<512xi8, #perf.space<"spad", 32, 32>>,

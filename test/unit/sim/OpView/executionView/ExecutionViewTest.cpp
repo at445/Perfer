@@ -33,7 +33,7 @@ protected:
 } // namespace
 
 TEST_F(ExecutionViewTest, IndexesAllExecutorOpsInProgramOrder) {
-  ASSERT_EQ(view.ops().size(), 5u); // la, lb, i0, c0, st
+  ASSERT_EQ(view.ops().size(), 4u); // la, lb, c0, st
 
   // Ops are in block program order; ids are dense and stable.
   for (OpId id = 0; id < view.ops().size(); ++id) {
@@ -46,8 +46,7 @@ TEST_F(ExecutionViewTest, PlacementParsedFromResourceAttr) {
   EXPECT_EQ(view.placementOf(view.opOf(0)), ResourceId("dma_read", 0));
   EXPECT_EQ(view.placementOf(view.opOf(1)), ResourceId("dma_read", 0));
   EXPECT_EQ(view.placementOf(view.opOf(2)), ResourceId("array", 0));
-  EXPECT_EQ(view.placementOf(view.opOf(3)), ResourceId("array", 0));
-  EXPECT_EQ(view.placementOf(view.opOf(4)), ResourceId("dma_write", 0));
+  EXPECT_EQ(view.placementOf(view.opOf(3)), ResourceId("dma_write", 0));
 }
 
 TEST_F(ExecutionViewTest, TokenProducerCoversExecutorResults) {
@@ -56,7 +55,7 @@ TEST_F(ExecutionViewTest, TokenProducerCoversExecutorResults) {
   for (Operation *op : view.ops())
     EXPECT_EQ(prod.at(op->getResult(0)), op);
   // token.init is not a producer.
-  EXPECT_EQ(prod.size(), 5u);
+  EXPECT_EQ(prod.size(), 4u);
 }
 
 // Provenance-only ops (perf.alloc, memref.subview, token.init, fence) are
@@ -67,12 +66,11 @@ TEST_F(SimViewTestBase, ProvenanceOnlyOpsAreNotIndexed) {
   ASSERT_TRUE(mod);
   auto view = ExecutionView::build(*mod);
 
-  // Only the four executor ops are indexed, in program order.
-  ASSERT_EQ(view.ops().size(), 4u); // la, i0, c0, st
+  // Only the three executor ops are indexed, in program order.
+  ASSERT_EQ(view.ops().size(), 3u); // la, c0, st
   EXPECT_TRUE(isa<DmaLoadOp>(view.opOf(0)));
-  EXPECT_TRUE(isa<ArrayInitOp>(view.opOf(1)));
-  EXPECT_TRUE(isa<ComputeOp>(view.opOf(2)));
-  EXPECT_TRUE(isa<DmaStoreOp>(view.opOf(3)));
+  EXPECT_TRUE(isa<MatmulOp>(view.opOf(1)));
+  EXPECT_TRUE(isa<DmaStoreOp>(view.opOf(2)));
 
   // Non-executor ops resolve to the invalid id.
   mod->walk([&](Operation *op) {
@@ -81,8 +79,8 @@ TEST_F(SimViewTestBase, ProvenanceOnlyOpsAreNotIndexed) {
     }
   });
 
-  // The compute reads through subviews but depends only on la and i0.
+  // The matmul reads through subviews but depends only on la.
   auto deps = DependencyGraph::build(view);
-  EXPECT_EQ(deps.predecessors(2).size(), 2u); // c0 <- {la, i0}
-  EXPECT_EQ(deps.predecessors(3).size(), 1u); // st <- c0
+  EXPECT_EQ(deps.predecessors(1).size(), 1u); // c0 <- la
+  EXPECT_EQ(deps.predecessors(2).size(), 1u); // st <- c0
 }

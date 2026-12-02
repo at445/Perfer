@@ -106,13 +106,13 @@ llvm::LogicalResult verifyWriteConflict(ModuleOp module) {
 
   DenseMap<Value, Operation *> tokenProducer;
   module.walk([&](Operation *op) {
-    if (isa<DmaLoadOp, DmaStoreOp, ArrayInitOp, ComputeOp>(op))
+    if (isa<DmaLoadOp, DmaStoreOp, MatmulOp>(op))
       tokenProducer[op->getResult(0)] = op;
   });
 
   std::vector<Access> accesses;
   module.walk([&](Operation *op) {
-    if (isa<DmaLoadOp, DmaStoreOp, ArrayInitOp, ComputeOp>(op))
+    if (isa<DmaLoadOp, DmaStoreOp, MatmulOp>(op))
       gatherAccesses(op, tokenProducer, accesses);
   });
 

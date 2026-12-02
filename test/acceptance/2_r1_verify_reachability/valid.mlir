@@ -5,7 +5,9 @@
 // similar to violations but are legal.
 module {
 
-  // Canonical matmul: dma_load / array_init (no operand) / compute / dma_store.
+  // Canonical matmul: dma_load / matmul / dma_store. This is the only
+  // array#0 user in the module: R6's WAR check is per-array across the
+  // whole module, so other funcs use array#1 below.
   func.func @matmul(%A: memref<512xi8>, %B: memref<512xi8>, %C: memref<256xi32>) {
     %free = perf.token.init
 
@@ -23,19 +25,16 @@ module {
       resource = #perf.res<"dma_read", 0>
     } : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 32, 32>>, !perf.token) -> !perf.token
 
-    %i0 = perf.array_init {
-      m = 16, n = 16,
-      resource = #perf.res<"array", 0>
-    } : () -> !perf.token
-
-    %c0 = perf.compute %spad_a, %spad_b, %acc_c [%la, %lb, %i0] {
+    %c0 = perf.matmul %spad_a, %spad_b, %acc_c [%la, %lb] {
       m = 16, n = 16, k = 32,
+      accumulate = "fresh",
+      preload = "zeros",
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<512xi8, #perf.space<"spad", 32, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
-         !perf.token, !perf.token, !perf.token) -> !perf.token
+         !perf.token, !perf.token) -> !perf.token
 
     %s0 = perf.dma_store %acc_c, %C [%c0] {
       bytes = 1024,
@@ -46,33 +45,39 @@ module {
     return
   }
 
-  // array_init with an operand: reads old partial sums from the acc
-  // space. The token orders it after the compute that produced them.
-  func.func @array_init_with_operand(%acc: memref<256xi32, #perf.space<"acc", 0, 16>>,
+  // matmul with preload = "bias": reads old partial sums from the acc
+  // space as the D operand. The token orders it after the matmul that
+  // produced them. Placed on array#1 to keep the module-level R6 WAR
+  // check scoped per array.
+  func.func @matmul_bias_preload(%acc: memref<256xi32, #perf.space<"acc", 0, 16>>,
                                      %spad: memref<512xi8, #perf.space<"spad", 0, 32>>) {
     %t = perf.token.init
 
-    %i0 = perf.array_init {
-      m = 16, n = 16,
-      resource = #perf.res<"array", 0>
-    } : () -> !perf.token
-
-    %c0 = perf.compute %spad, %spad, %acc [%i0] {
+    %c0 = perf.matmul %spad, %spad, %acc [%t] {
       m = 16, n = 16, k = 32,
+      accumulate = "fresh",
+      preload = "zeros",
       writeback = true,
-      resource = #perf.res<"array", 0>
+      resource = #perf.res<"array", 1>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
          !perf.token) -> !perf.token
 
-    // Reads c0's written-back partial sums, ordered by the token.
-    %i1 = perf.array_init %acc [%c0] {
-      m = 16, n = 16,
-      resource = #perf.res<"array", 0>
-    } : (memref<256xi32, #perf.space<"acc", 0, 16>>, !perf.token) -> !perf.token
+    // Reads c0's written-back partial sums via the D operand.
+    %c1 = perf.matmul %spad, %spad, %acc, %acc [%c0] {
+      m = 16, n = 16, k = 32,
+      accumulate = "fresh",
+      preload = "bias",
+      writeback = true,
+      resource = #perf.res<"array", 1>
+    } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
+         memref<512xi8, #perf.space<"spad", 0, 32>>,
+         memref<256xi32, #perf.space<"acc", 0, 16>>,
+         memref<256xi32, #perf.space<"acc", 0, 16>>,
+         !perf.token) -> !perf.token
 
-    perf.fence [%i1]
+    perf.fence [%c1]
     return
   }
 

@@ -93,25 +93,10 @@ LogicalResult DmaStoreOp::verify() {
 }
 
 //===----------------------------------------------------------------------===//
-// perf.array_init verifier
+// perf.matmul verifier
 //===----------------------------------------------------------------------===//
 
-LogicalResult ArrayInitOp::verify() {
-  if (getM() <= 0 || getN() <= 0)
-    return emitOpError("expected m > 0 and n > 0");
-
-  // Operand is Optional: absent = synthesize zeros (no SRAM read),
-  // present = read old partial sums from that region.
-  if (Value dst = getDst())
-    return verifyPerfSpaceMemref(getOperation(), dst.getType(), "dst");
-  return success();
-}
-
-//===----------------------------------------------------------------------===//
-// perf.compute verifier
-//===----------------------------------------------------------------------===//
-
-LogicalResult ComputeOp::verify() {
+LogicalResult MatmulOp::verify() {
   if (getM() <= 0 || getN() <= 0 || getK() <= 0)
     return emitOpError("expected m > 0, n > 0, k > 0");
 
@@ -119,6 +104,28 @@ LogicalResult ComputeOp::verify() {
     return failure();
   if (failed(verifyPerfSpaceMemref(getOperation(), getB().getType(), "b")))
     return failure();
+
+  // accumulate must be "fresh" or "continue"
+  if (getAccumulate() != "fresh" && getAccumulate() != "continue")
+    return emitOpError("expected accumulate to be 'fresh' or 'continue'");
+
+  // preload must be "zeros" or "bias"
+  if (getPreload() != "zeros" && getPreload() != "bias")
+    return emitOpError("expected preload to be 'zeros' or 'bias'");
+
+  // D operand is required when preload = "bias"
+  if (getPreload() == "bias" && !getD())
+    return emitOpError("expected d operand when preload = 'bias'");
+  // D operand must not be present when preload = "zeros"
+  if (getPreload() == "zeros" && getD())
+    return emitOpError("expected no d operand when preload = 'zeros'");
+
+  if (Value d = getD())
+    if (failed(verifyPerfSpaceMemref(getOperation(), d.getType(), "d")))
+      return failure();
+
+  // C is always required: it is the accumulate target, whether or not this
+  // instruction carries the writeback phase.
   if (failed(verifyPerfSpaceMemref(getOperation(), getC().getType(), "c")))
     return failure();
 
@@ -143,22 +150,18 @@ void DmaStoreOp::getEffects(
   effects.emplace_back(MemoryEffects::Write::get(), &getOperation()->getOpOperand(1));
 }
 
-void ArrayInitOp::getEffects(
+void MatmulOp::getEffects(
     SmallVectorImpl<SideEffects::EffectInstance<MemoryEffects::Effect>>
         &effects) {
-  // With an operand, array_init reads the old partial sums (RAW edge);
-  // without one it synthesizes zeros and touches no memory.
-  if (getDst())
-    effects.emplace_back(MemoryEffects::Read::get(), &getOperation()->getOpOperand(0));
-}
-
-void ComputeOp::getEffects(
-    SmallVectorImpl<SideEffects::EffectInstance<MemoryEffects::Effect>>
-        &effects) {
+  // Read on a (operand 0)
   effects.emplace_back(MemoryEffects::Read::get(), &getOperation()->getOpOperand(0));
+  // Read on b (operand 1)
   effects.emplace_back(MemoryEffects::Read::get(), &getOperation()->getOpOperand(1));
-  effects.emplace_back(MemoryEffects::Read::get(), &getOperation()->getOpOperand(2));
+  // Write on c (operand 2, always present)
   effects.emplace_back(MemoryEffects::Write::get(), &getOperation()->getOpOperand(2));
+  // Read on d when present (operand 3)
+  if (getD())
+    effects.emplace_back(MemoryEffects::Read::get(), &getOperation()->getOpOperand(3));
 }
 
 void FenceOp::getEffects(

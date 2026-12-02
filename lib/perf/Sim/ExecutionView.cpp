@@ -11,7 +11,7 @@ ExecutionView ExecutionView::build(ModuleOp module) {
   view.module_ = module;
 
   module.walk([&](Operation *op) {
-    if (!isa<DmaLoadOp, DmaStoreOp, ArrayInitOp, ComputeOp>(op))
+    if (!isa<DmaLoadOp, DmaStoreOp, MatmulOp>(op))
       return;
 
     OpId id = static_cast<OpId>(view.ops_.size());

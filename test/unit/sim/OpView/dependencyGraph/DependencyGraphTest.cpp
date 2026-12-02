@@ -31,18 +31,17 @@ protected:
 TEST_F(DependencyGraphTest, TokenEdgesFormExpectedGraph) {
   auto deps = DependencyGraph::build(view);
 
-  // Program order ids: la(0) lb(1) i0(2) c0(3) st(4).
-  // Edges: la -> c0, lb -> c0, i0 -> c0, c0 -> st.
+  // Program order ids: la(0) lb(1) c0(2) st(3).
+  // Edges: la -> c0, lb -> c0, c0 -> st.
   EXPECT_TRUE(deps.predecessors(0).empty()); // la:  source
   EXPECT_TRUE(deps.predecessors(1).empty()); // lb:  source
-  EXPECT_TRUE(deps.predecessors(2).empty()); // i0:  source
 
-  ASSERT_EQ(deps.predecessors(3).size(), 3u); // c0 <- {la, lb, i0}
-  EXPECT_EQ(deps.predecessors(4).size(), 1u); // st <- c0
-  EXPECT_EQ(deps.predecessors(4)[0], 3u);
+  ASSERT_EQ(deps.predecessors(2).size(), 2u); // c0 <- {la, lb}
+  EXPECT_EQ(deps.predecessors(3).size(), 1u); // st <- c0
+  EXPECT_EQ(deps.predecessors(3)[0], 2u);
 
   EXPECT_EQ(deps.successors(0).size(), 1u); // la -> c0
-  EXPECT_EQ(deps.successors(3).size(), 1u); // c0 -> st
+  EXPECT_EQ(deps.successors(2).size(), 1u); // c0 -> st
 }
 
 TEST_F(DependencyGraphTest, ReadyTracksDoneMarks) {
@@ -50,18 +49,15 @@ TEST_F(DependencyGraphTest, ReadyTracksDoneMarks) {
 
   EXPECT_TRUE(deps.readyByDeps(0));
   EXPECT_TRUE(deps.readyByDeps(1));
-  EXPECT_TRUE(deps.readyByDeps(2));
-  EXPECT_FALSE(deps.readyByDeps(3)); // needs la, lb, i0
-  EXPECT_FALSE(deps.readyByDeps(4)); // needs c0
+  EXPECT_FALSE(deps.readyByDeps(2)); // needs la, lb
+  EXPECT_FALSE(deps.readyByDeps(3)); // needs c0
 
   deps.markDone(0, 36);
   deps.markDone(1, 68);
-  EXPECT_FALSE(deps.readyByDeps(3)); // i0 still undone
-  deps.markDone(2, 16);
-  EXPECT_TRUE(deps.readyByDeps(3));
-  EXPECT_FALSE(deps.readyByDeps(4));
+  EXPECT_TRUE(deps.readyByDeps(2));
+  EXPECT_FALSE(deps.readyByDeps(3));
 
-  deps.markDone(3, 100);
-  EXPECT_TRUE(deps.readyByDeps(4));
-  EXPECT_EQ(deps.doneTime(3), 100u);
+  deps.markDone(2, 100);
+  EXPECT_TRUE(deps.readyByDeps(3));
+  EXPECT_EQ(deps.doneTime(2), 100u);
 }
