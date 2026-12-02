@@ -166,7 +166,8 @@ perf::targetAttrFromJsonConfig(StringRef filename,
           ar.getBool("input_skew"), ar.getBool("inter_tile_pipelined"),
           ar.getInt("acc_read_scale_cycles"),
           ar.getInt("acc_read_act_cycles"),
-          ar.getIntOr("addr_setup_cycles", 0));
+          ar.getIntOr("addr_setup_cycles", 0),
+          ar.getIntOr("bias_pour_cycles", 0));
       if (!ar.ok)
         return failure();
       execAttrs.push_back(perf::ExecutorFamilyAttr::get(

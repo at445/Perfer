@@ -69,11 +69,13 @@ set_tests_properties(fixture_gemmini_a4_doublebuffer PROPERTIES
 # --- a5_preload_bias -------------------------------------------------------
 # Enabled by the R6 first-use-bias fix: an operand-form matmul whose only
 # same-array matmul is a downstream consumer is legal. RTL golden 326;
-# replay = 294 (-9.81%): bias preload's PE pour cost is not yet modeled.
+# base-target replay = 318 (-2.45%): bias_pour=24 on the array executor
+# models the fill-channel pour, the residual is the DMA-side TLB share
+# that only the shared prior adds back.
 add_test(
   NAME fixture_gemmini_a5_preload_bias
   COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/a5_preload_bias/input.mlir
                --target=${GEMMINI_TARGET}
 )
 set_tests_properties(fixture_gemmini_a5_preload_bias PROPERTIES
-  PASS_REGULAR_EXPRESSION "total_cycles: 294")
+  PASS_REGULAR_EXPRESSION "total_cycles: 318")

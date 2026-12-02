@@ -158,9 +158,7 @@ static llvm::FailureOr<perf::PriorAttr> resolvePrior(
     // and "zero corrections" are the same thing physically; modelling it
     // as a real attr keeps the simulator free of optional branches.
     auto zeroCalibration = perf::CalibrationAttr::get(
-        &context, /*extra_fill_cycles=*/0, /*extra_drain_cycles=*/0,
-        /*extra_preload_cycles=*/0, /*extra_writeback_cycles=*/0,
-        /*host_issue_cycles=*/0);
+        &context, /*host_issue_cycles=*/0, /*tlb_expectation_cycles=*/0);
     return perf::PriorAttr::get(&context, target.getVersion(),
                                 "identity", zeroCalibration);
   }

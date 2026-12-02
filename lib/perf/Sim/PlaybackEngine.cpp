@@ -158,9 +158,10 @@ PlaybackEngine::PlaybackEngine(const TargetModel &target,
     fifo_[ex.name()] = std::make_unique<FifoLedger>(ex.name(), slots);
   }
   // The host issue channel: a single serial resource shared by every RoCC
-  // instruction. Only materialized when the calibration enables it, so a
-  // target without host_issue_cycles behaves exactly as before.
-  if (target.getPriorAttr().getCalibration().getHostIssueCycles() > 0)
+  // instruction. Only materialized when a calibration correction needs it,
+  // so a target without host-side corrections behaves exactly as before.
+  const auto calib = target.getPriorAttr().getCalibration();
+  if (calib.getHostIssueCycles() > 0 || calib.getTlbExpectationCycles() > 0)
     fifo_["host#0"] = std::make_unique<FifoLedger>("host#0", 1);
   for (const auto &ln : target.links())
     prio_[ln.name()] = std::make_unique<PriorityLedger>(ln.name(), losses_);

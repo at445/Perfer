@@ -25,10 +25,12 @@ command -v jq >/dev/null || { echo "ERROR: jq required" >&2; exit 2; }
 [ -x "$PERF" ] || { echo "ERROR: perf binary not found: $PERF" >&2; exit 2; }
 
 # case_id|fixture_dir|prior(optional)|blocked(optional)|short_label|rtl_wall_s
+# All cases share the family-level prior (prior.mlir here): the TLB
+# expectation correction is a machine-family prior, not a per-case knob.
 CASES=(
-  "a1_single_tile|a1_single_tile|||single tile 16×16×32|~100"
+  "a1_single_tile|a1_single_tile|prior.mlir||single tile 16×16×32|~100"
   "a2_kchain|a2_kchain|prior.mlir||K-chain 16×16×64 (4 slices)|106.8"
-  "a3_multitile|a3_multitile|||4 tiles 32×32×16 (bank)|~100"
+  "a3_multitile|a3_multitile|prior.mlir||4 tiles 32×32×16 (bank)|~100"
   "a4_doublebuffer|a4_doublebuffer|prior.mlir||2-tile double buffer|~100"
   "a5_preload_bias|a5_preload_bias|prior.mlir||preload + bias|~100"
 )

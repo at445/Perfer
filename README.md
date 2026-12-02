@@ -70,13 +70,9 @@ Two caveats:
 
 ## Config and IR example
 
-The hardware configuration is a single, flat simulator-level target: the
-memory spaces, executors, and links with their physical parameters. It is the
-only hardware vocabulary—there is no separate design/contract split. You can
-write it directly as `#perf.target` (see `test/acceptance/0_base/target.mlir`),
-or derive it from an architect-level `config.json` (a GUI-friendly graph of
-memory hierarchy / compute resources / interconnect) with
-`perf --config config.json --dump-target`.
+​	The hardware configuration is a single, flat simulator-level target: the memory spaces, executors, and links with their physical parameters. It is the only hardware vocabulary—there is no separate design/contract split. 
+
+​	You can write it directly as `#perf.target` (see `test/acceptance/0_base/target.mlir`), or derive it from an architect-level `config.json` (a GUI-friendly graph of memory hierarchy / compute resources / interconnect) with command `perf --config config.json --dump-target`.
 
 ```mlir
 // a minimal target
@@ -92,10 +88,7 @@ perf.target_def @systolic_npu_v1 #perf.target<
 >
 ```
 
-How each resource is modelled—the demand type it accepts, the placement
-strategy, the arbiter, and the nominal cycle formula—is keyed off the
-executor/link `kind` and built into the simulator, not carried in the target.
-The target carries only the resource inventory and its physical parameters.
+How each resource is modelled—the demand type it accepts, the placementstrategy, the arbiter, and the nominal cycle formula—is keyed off the executor/link `kind` and built into the simulator, not carried in the target. The target carries only the resource inventory and its physical parameters.
 
 The IR describes how the program executes: where buffers live, which DMA channel each transfer takes, which array computes, and who depends on whom.
 
@@ -123,17 +116,17 @@ A design point alone is enough to simulate; the result is the raw structural tim
 
 ## Accuracy targets and calibration
 
-Gemmini is currently the only planned calibration target, with its RTL simulation (Verilator / VCS / FireSim) as ground truth. Results for other configurations are unverified and for reference only.
+Gemmini is currently the only planned calibration target, with its RTL simulation (Verilator / VCS / FireSim) as ground truth. Results for other configurations are unverified and for reference only. Find more on [benchmark](test/acceptance/gemmini_benchmark/BENCHMARK.md).
 
 
-| Level       | Scope                                                         | Error target                                                     | Status      |
-| ----------- | ------------------------------------------------------------- | ---------------------------------------------------------------- | ----------- |
-| Simple ops  | matmul with one or a few tiles, straight-line IR              | ±3%                                                             | **4 anchors: −0.67% to +0.37%** (single tile / K-chain / multi-tile / double-buffer) — [benchmark](test/acceptance/gemmini_benchmark/BENCHMARK.md) |
-| Complex ops | multi-tile, double-buffered, software-pipelined matmul / conv | ±5%                                                             | Not started |
-| Networks    | end-to-end sequences of operator layers                       | mean and max error within ±10%, with covered layer types stated | Not started |
-| LLMs        | small to mainstream-scale LLMs                                | no absolute-error commitment; trend and ranking only             | Not started |
+| Level       | Scope                                                        | Error target                                                 | Statistics      | Status      |
+| ----------- | ------------------------------------------------------------ | ------------------------------------------------------------ | --------------- | ----------- |
+| Simple ops  | matmul with one or a few tiles, straight-line IR             | ±3%                                                          | −1.86% ~ +0.89% | ✅           |
+| Complex ops | multi-tile, double-buffered, software-pipelined matmul / conv | ±5%                                                          | +2.52%          | ✅           |
+| Networks    | end-to-end sequences of operator layers                      | mean and max error within ±10%, with covered layer types stated | -               | Not started |
+| LLMs        | small to mainstream-scale LLMs                               | no absolute-error commitment; trend and ranking only         | -               | Not started |
 
-- Simple ops are the calibration anchor: golden tests align every op's start/end cycle by cycle, and the basic parameters (DMA latency, array_init, stream, fill/drain) are calibrated at this level. Calibrated against Gemmini RTL (chipyard 1.15.0 / GemminiRocketConfig / Verilator 5.020), four straight-line anchors now land within ±3% of the Verilator golden — single tile (+0.37%, systolic compute exact with no correction), K-chain (+0.18%), multi-tile bank pressure (−0.67%), and a double-buffered overlap case (0.00%). Each anchor's evidence chain (probe, golden record, prior) is committed under [test/acceptance/gemmini_benchmark/](test/acceptance/gemmini_benchmark/) — the per-case fixtures and the aggregated, regenerated report live together there. A fifth case (preload-with-bias) is documented but blocked by an R6 expressiveness gap.
+- Simple ops are the calibration anchor against Gemmini RTL. 
 - Complex ops introduce stalls and overlap, mainly exercising cross-resource bubble modeling.
 - Network-level errors both accumulate and cancel, so they are reported as a distribution rather than per-layer commitments.
 - For candidate-comparison scenarios (before/after, autotuning), we additionally report Kendall's τ and top-k hit rate for candidate ranking.
