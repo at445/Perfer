@@ -52,14 +52,18 @@ HostIssueDemand::~HostIssueDemand() = default;
 std::string Demand::str() const {
   const char *lead = kind == Kind::BlockQueue    ? "block_queue"
                      : kind == Kind::BlockFollow ? "block_follow"
+                     : kind == Kind::HostIssue   ? "host_issue"
                                                  : "cycle";
   std::string out;
   llvm::raw_string_ostream os(out);
   os << lead << ' ' << resource;
   // BlockFollow has no meaningful direction/span (occupancy follows the
-  // phase window); keep its line to just the identity + tag.
-  if (kind != Kind::BlockFollow)
+  // phase window); keep its line to just the identity + tag. HostIssue
+  // books the channel but is not a data transfer, so no direction.
+  if (kind != Kind::BlockFollow && kind != Kind::HostIssue)
     os << ' ' << directionName(direction) << " span=" << span;
+  else if (kind == Kind::HostIssue)
+    os << " span=" << span;
   if (!tag.empty())
     os << " tag=" << tag;
   return os.str();
@@ -269,6 +273,19 @@ DmaCostModel::evaluate(OpInstance op) const {
     est.phases.push_back(std::move(host));
   }
 
+  // TLB translation: every DMA op pays an expected address-translation
+  // cost before issue. Charged as a windowed phase occupying the host
+  // channel (physical TLB sits on the Rocket->RoCC front-end): it delays
+  // the DMA's completion, which propagates through the token chain.
+  if (calib.getTlbExpectationCycles() > 0) {
+    Phase tlb;
+    tlb.name = "tlb";
+    tlb.nominalWindow = calib.getTlbExpectationCycles();
+    tlb.demands.push_back(std::make_unique<HostIssueDemand>(
+        "host#0", calib.getTlbExpectationCycles()));
+    est.phases.push_back(std::move(tlb));
+  }
+
   Phase issue;
   issue.name = "issue";
   issue.nominalWindow = dma->fixedLatencyCycles;
@@ -339,7 +356,10 @@ SystolicOsCostModel::evalMatmul(MatmulOp op) const {
         std::make_unique<BlockFollowDemand>(channel, "array"));
 
     if (op.getPreload() == "bias") {
-      // Bias preload: read D operand from acc bank.
+      // Bias preload: read D operand from acc bank, then pour it into the
+      // PE registers across the array's fill channel. The pour cost is a
+      // structural parameter of the array (the zero-synthesis path does
+      // not cross this channel), charged on top of the SRAM read span.
       const auto range = rowRangeOf(op.getD());
       if (!range)
         return std::nullopt;
@@ -352,7 +372,7 @@ SystolicOsCostModel::evalMatmul(MatmulOp op) const {
         bound = std::max(bound, d->span);
         preload.demands.push_back(std::move(d));
       }
-      preload.nominalWindow = bound + calib.getExtraPreloadCycles();
+      preload.nominalWindow = bound + array->biasPourCycles;
     } else {
       // Zeros preload: synthesize zeros via zero-writer path.
       const auto space = target_.findMemSpace("acc");
@@ -363,7 +383,7 @@ SystolicOsCostModel::evalMatmul(MatmulOp op) const {
       const int64_t span = llvm::divideCeil(rowsPerC, space->banks);
       preload.demands.push_back(std::make_unique<CycleDemand>(
           "acc_bank#0.wr", Direction::Write, "fill", span, Role::ZeroWriter));
-      preload.nominalWindow = span + calib.getExtraPreloadCycles();
+      preload.nominalWindow = span;
     }
     est.phases.push_back(std::move(preload));
   }
@@ -423,8 +443,7 @@ SystolicOsCostModel::evalMatmul(MatmulOp op) const {
   const int64_t skewWindow =
       array->inputSkew ? m + k - 1 : std::max(m, k);
   input.nominalWindow =
-      std::max(skewWindow, std::max(boundA, boundB)) +
-      calib.getExtraFillCycles();
+      std::max(skewWindow, std::max(boundA, boundB));
   est.phases.push_back(std::move(input));
 
   // Phase 3: writeback (only when writeback = true)
@@ -446,14 +465,14 @@ SystolicOsCostModel::evalMatmul(MatmulOp op) const {
     }
     writeback.nominalWindow =
         std::max(n, bound) + array->accReadScaleCycles +
-        array->accReadActCycles + calib.getExtraWritebackCycles();
+        array->accReadActCycles;
     est.phases.push_back(std::move(writeback));
   }
 
   // Phase 4: tail
   Phase tail;
   tail.name = "tail";
-  tail.nominalWindow = calib.getExtraDrainCycles();
+  tail.nominalWindow = 0;
   est.phases.push_back(std::move(tail));
 
   int64_t bound = 0;

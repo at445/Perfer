@@ -116,7 +116,12 @@ def Perf_ArrayAttr : Perf_AttrDef<"Array"> {
     // occupancy that Perfer's fused op folds away (Gemmini's
     // preload_zeros(GARBAGE_ADDR) before each compute_accumulated).
     // Zero on targets whose compute instruction carries its own address.
-    "int64_t":$addr_setup_cycles
+    "int64_t":$addr_setup_cycles,
+    // Extra pour cost for preload = "bias" fills. Reading D from the
+    // accumulator SRAM and pouring it into the PE registers crosses the
+    // array's fill channel; the zero-synthesis path does not. Charged
+    // only on bias preloads, on top of the acc bank read span.
+    "int64_t":$bias_pour_cycles
   );
   let assemblyFormat = "`<` struct(params) `>`";
 }
@@ -169,11 +174,8 @@ def Perf_DmaAttr : Perf_AttrDef<"Dma"> {
 def Perf_CalibrationAttr : Perf_AttrDef<"Calibration"> {
   let mnemonic = "calibration";
   let parameters = (ins
-    "int64_t":$extra_fill_cycles,
-    "int64_t":$extra_drain_cycles,
-    "int64_t":$extra_preload_cycles,
-    "int64_t":$extra_writeback_cycles,
-    "int64_t":$host_issue_cycles
+    "int64_t":$host_issue_cycles,
+    "int64_t":$tlb_expectation_cycles
   );
   let assemblyFormat = "`<` struct(params) `>`";
 }

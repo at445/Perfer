@@ -10,12 +10,17 @@
 //
 // Parameter provenance:
 //   - capacity/banks/row widths: Gemmini default config values (exact).
-//   - fixed_latency_cycles = 38: calibrated against RTL (Verilator,
-//     GemminiRocketConfig, golden.json). Chosen so the pipelined total
-//     matches the RTL golden total_cycles=269 within ±3% (actual: 270,
-//     +0.37%). This value absorbs DMA TLB/DRAM-model latency and the RoCC
-//     host-issue overhead that the fenced probe cannot separate (see
-//     README.md "assumptions"); it is NOT the bare DRAM fixed latency.
+//   - fixed_latency_cycles = 38: DMA issue latency approximating DRAM-side
+//     fixed cost under chipyard's simplified DRAM model. The TLB
+//     translation component has been split out into the family prior
+//     (prior.mlir: tlb_expectation_cycles=4), so this value no longer
+//     absorbs TLB; it is NOT the bare DRAM fixed latency and will be
+//     retired when a Ramulator-grade DRAM model lands.
+//   - bias_pour_cycles = 24: fill-channel pour cost of reading D from the
+//     accumulator SRAM into the PE registers on preload="bias". Together
+//     with the TLB correction on the case's two DMA ops (2x4=8) it replaces
+//     the earlier flat extra_preload=32 patch with physically attributed
+//     corrections (8 TLB + 24 pour).
 perf.target_def @gemmini16_os #perf.target<
   version = 5,
   target_name = "gemmini16_os",
@@ -67,7 +72,8 @@ perf.target_def @gemmini16_os #perf.target<
         inter_tile_pipelined = true,
         acc_read_scale_cycles = 2,
         acc_read_act_cycles = 1,
-        addr_setup_cycles = 38
+        addr_setup_cycles = 38, 
+        bias_pour_cycles = 24
       >
     >
   ],

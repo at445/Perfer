@@ -80,6 +80,7 @@ ArrayConfig toArrayConfig(perf::ArrayAttr a) {
       .accReadScaleCycles = a.getAccReadScaleCycles(),
       .accReadActCycles = a.getAccReadActCycles(),
       .addrSetupCycles = a.getAddrSetupCycles(),
+      .biasPourCycles = a.getBiasPourCycles(),
   };
 }
 
@@ -274,7 +275,8 @@ void TargetModel::dump(llvm::raw_ostream &os) const {
          << (a.interTilePipelined ? "true" : "false")
          << ", acc_read_scale=" << a.accReadScaleCycles
          << ", acc_read_act=" << a.accReadActCycles
-         << ", addr_setup=" << a.addrSetupCycles << "\n";
+         << ", addr_setup=" << a.addrSetupCycles
+         << ", bias_pour=" << a.biasPourCycles << "\n";
     }
   }
 }

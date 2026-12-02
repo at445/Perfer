@@ -56,6 +56,10 @@ struct ArrayConfig {
   // the fused op folds away. Zero on targets whose compute carries its own
   // address.
   int64_t addrSetupCycles;
+  // Extra pour cost for preload = "bias" fills: the D operand read out of
+  // the accumulator SRAM must be poured into the PE registers across the
+  // array's fill channel. Zero on targets whose preload data path is free.
+  int64_t biasPourCycles;
 
   int64_t numArrayInstances() const;
 };
