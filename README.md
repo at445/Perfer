@@ -39,7 +39,8 @@ Perfer replays and never schedules. instruction order, resource assignment, and 
 | Timeloop / Accelergy, MAESTRO | analytical model                    | abstract mapping + arch description       | mapping-space and architecture-space search                  |
 | **Perfer**                    | discrete-event                      | compiler-emitted Perf dialect IR + config | evaluates real compiler artifacts on a given hardware target |
 
-Compared with analytical simulators, Perfer consumes the compiler's actual output rather than an abstract mapping, so it can show exactly where bubbles appear, why stalls happen, and which path is critical. Compared with RTL simulation, Perfer does no real computation and only replays timelines, so it is much faster: on the Gemmini calibration workloads Perfer replays in ~4 ms what Verilator takes ~100 s to simulate (~2×10⁴×, dominated by RTL startup; the event-driven-vs-cycle-accurate structural edge holds at any scale). See the [benchmark](test/acceptance/gemmini_benchmark/BENCHMARK.md).
+- Compared with analytical simulators, Perfer consumes the compiler's actual output rather than an abstract mapping, so it can show exactly where bubbles appear, why stalls happen, and which path is critical. 
+- Compared with RTL simulation, Perfer does no real computation and only replays timelines, so it is much faster: on the Gemmini calibration workloads Perfer replays in **~4 ms** what Verilator takes ~100 s to simulate. See the [benchmark](test/acceptance/gemmini_benchmark/BENCHMARK.md).
 
 ## Use cases
 
@@ -218,7 +219,7 @@ ln -sf build/compile_commands.json compile_commands.json
 
 ## Docs
 
-- Perfer spec: to be published (planned path `docs/spec.md`)
+- Perfer spec for english version: [spec](doc/spec.md).
 
 ## Contributing
 
