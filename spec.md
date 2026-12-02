@@ -55,14 +55,14 @@ A resource is an object with the capacity to serve requests over time. There are
 
 Placement is an attribute of an op stating which resource instance it is bound to, written `#perf.res<kind, index>`.
 
-Mutual exclusion between resources is expressed by how the cost model's phase chain and demands land on resource ledgers (see 5.3), never by a slot count.
+Mutual exclusion between resources is expressed by how the cost model's phase chain and demands land on resource ledgers (see 6.6), never by a slot count.
 
 ### 1.6 Dual Semantics of Storage
 
 Every memory space carries both spatial and temporal semantics:
 
 - **Spatial (capacity and address).** A buffer occupies the local row-address interval `[base_row, base_row + rows)`. Bank membership is derived from the row address through the mapping declared in the configuration, by default `bank(row) = row / rows_per_bank`, so one logical buffer may span several banks. Capacity is a legality question, checked per bank at peak by rule R5, and never enters the simulator's cycle accounting.
-- **Temporal (port contention).** Each access expands over its address interval into read or write row requests against one or more banks. Concurrent requests mapped to the same bank and the same direction are arbitrated by the priority declared in the configuration; losers are deferred, and the resulting stall is attributed by the engine to the point of contention (see 5.5).
+- **Temporal (port contention).** Each access expands over its address interval into read or write row requests against one or more banks. Concurrent requests mapped to the same bank and the same direction are arbitrated by the priority declared in the configuration; losers are deferred, and the resulting stall is attributed by the engine to the point of contention (see 6.6).
 
 ### 1.7 Role of the Hardware Configuration
 
@@ -124,60 +124,72 @@ Requirements:
 - the `dst` of `dma_load` must be an on-chip memref carrying `#perf.space`, and the `src` of `dma_store` must be on-chip;
 - `bytes` feeds the cost model and validation, and must agree with memref shape × element width;
 - layout information needed to model burst, bank and strided access is taken from the memref type;
-- a transfer is two-sided: `dma_load` raises an external bus read demand together with an on-chip bank write demand, and `dma_store` raises an on-chip bank read demand together with an external bus write demand. The two sides are parallel bottlenecks and must never be summed serially (see 5.7).
+- a transfer is two-sided: `dma_load` raises an external bus read demand together with an on-chip bank write demand, and `dma_store` raises an on-chip bank read demand together with an external bus write demand. The two sides are parallel bottlenecks and must never be summed serially (see 6.7).
 
-### 2.4 `perf.array_init`
+### 2.4 `perf.matmul`
 
-Establishes the initial state of the PE accumulator registers. The memref operand is optional, and its presence decides the semantics:
-
-```mlir
-// No operand: synthesize zeros through the zero-fill path, reading no SRAM.
-%p0 = perf.array_init {
-  m = 16, n = 16,
-  resource = #perf.res<"array", 0>
-} : () -> !perf.token
-
-// With an operand: read the existing partial sums of that region, creating a RAW dependency.
-%p1 = perf.array_init %acc_c [%t_wb] {
-  m = 16, n = 16,
-  resource = #perf.res<"array", 0>
-} : (memref<256xi32, #perf.space<"acc", 0, 16>>, !perf.token) -> !perf.token
-```
-
-- The operandless form reads no SRAM, declares no Read effect and creates no RAW edge; when it may issue is constrained only by the array resource and the schedule.
-- The form with an operand pours existing partial sums or a bias into the PE registers and raises an acc bank read demand (see 5.6).
-- This op initializes only the PE accumulator registers and touches no other array state.
-
-### 2.5 `perf.compute`
-
-Array computation:
+One systolic-array instruction-pair fused into a single op: the preload phase (fill B/D into the PE weight/accumulator slots) followed by the compute phase (stream A past the resident weights, accumulating into the PE registers), with an optional final writeback phase (drain the PE registers to SRAM). This op replaces the older `array_init` + `compute` pair; the two phases are one array occupancy, not two.
 
 ```mlir
-%c0 = perf.compute %spad_a, %spad_b, %acc_c [%la, %lb, %p0] {
-  m = 16, n = 16, k = 32,
+// Full form: bias preload, writeback to acc.
+%c0 = perf.matmul %spad_a, %spad_b, %acc_d, %acc_c [%la, %lb, %ld] {
+  m = 16, n = 16, k = 16,
+  accumulate = "fresh",       // COMPUTE_AND_FLIP: acc starts from D
+  preload = "bias",           // D is streamed in from SRAM
   writeback = true,
+  activation = "none",        // output transform: none/relu/igelu/softmax
+  scale = 1.0,                 // scale factor (accType -> inputType)
   resource = #perf.res<"array", 0>
-} : (memref<512xi8, #perf.space<"spad", 0, 32>>,
-     memref<512xi8, #perf.space<"spad", 32, 32>>,
+} : (memref<256xi8,  #perf.space<"spad", 0, 16>>,
+     memref<256xi8,  #perf.space<"spad", 16, 16>>,
+     memref<256xi32, #perf.space<"acc", 32, 16>>,
+     memref<256xi32, #perf.space<"acc", 0, 16>>,
+     !perf.token, !perf.token, !perf.token) -> !perf.token
+
+// Zeros preload, no writeback (an intermediate slice of a K-chain).
+%c1 = perf.matmul %spad_a, %spad_b, %acc_c [%la, %lb, %c0] {
+  m = 16, n = 16, k = 16,
+  accumulate = "continue",    // COMPUTE_AND_STAY: keep the resident acc
+  preload = "zeros",          // no D operand, zeros are synthesized
+  writeback = false,
+  resource = #perf.res<"array", 0>
+} : (memref<256xi8,  #perf.space<"spad", 0, 16>>,
+     memref<256xi8,  #perf.space<"spad", 16, 16>>,
      memref<256xi32, #perf.space<"acc", 0, 16>>,
      !perf.token, !perf.token, !perf.token) -> !perf.token
 ```
 
 Attributes:
 
-- `m`, `n`, `k`: the true execution granularity of this instruction. All three must be positive.
-- `writeback`: whether this instruction includes the final result writeback stage (PE registers → SRAM).
+- `m`, `n`, `k`: the true execution granularity of this instruction. All three must be positive. On a per-instruction target (`k_mode = "per_instr"`), `k` must not exceed the array's `block_k` (= mesh_rows x tile_rows); a larger logical K is emitted as a K-chain of `matmul`s by the compiler, never split by the simulator.
+- `accumulate`: `"fresh"` (the resident accumulator is seeded from the preload D source) or `"continue"` (the resident accumulator carries over from the previous matmul along the token chain).
+- `preload`: `"zeros"` (D is synthesized, no SRAM read) or `"bias"` (the D operand is streamed from SRAM, raising a bank read).
+- `writeback`: whether this instruction includes the final result writeback stage (PE registers -> SRAM).
+- `activation`: optional, the output transform mode, `"none"` (default) | `"relu"` | `"igelu"` | `"softmax"`. Only effective when `writeback = true`; `relu` is combinational, `igelu`/`softmax` are fixed-point polynomial/shift-approximation nonlinear circuits (an FFU), whose latencies differ and are given by the target parameter `activation_latency`.
+- `scale`: optional, the accType -> inputType scale factor, default 1.0. Only effective when `writeback = true`.
 - `dataflow`: optional. When omitted, the configuration's fixed dataflow applies; when given explicitly, the value must be one of the configuration's `supported_dataflows`.
 
-Execution semantics: compute accumulates onto the array's current state (`PE += A × B`), and there is no second mode. The PE state is established by `perf.array_init` or by the preceding compute, and its origin must be traceable along the token chain (rule R6).
+Operands: `A` and `B` come from the spad space; the optional `D` operand (bias/preload source) and the `C` result come from the acc space. The operandless-D form (preload = "zeros") declares no Read effect on D and creates no RAW edge.
 
-This yields the rule governing C's SRAM traffic: **C is read only by `array_init` and written only by writeback.** A compute never raises a C bank read. This is a structural fact, not a special case driven by an attribute.
+Execution semantics: the resident PE accumulator is seeded by the preload phase (`zeros`, or the D operand when `preload = "bias"` and `accumulate = "fresh"`), then the compute phase accumulates `PE += A x B`. When `accumulate = "continue"`, the resident accumulator is the result of the previous `matmul` on the token chain, and its origin must be traceable (rule R6).
 
-A and B input accesses bind to the array input window, and the C writeback binds to the writeback window; both are expressed at SRAM row request granularity (see 5.6).
+This yields the rule governing C's SRAM traffic: **C is read only by a bias-preload D operand and written only by writeback.** A matmul never raises a C bank read outside its D operand. This is a structural fact,
+not a special case driven by an attribute.
 
-Instruction granularity is the compiler's responsibility: the simulator must not split `k = 1024` into 64 instances of `k = 16`. If the target ISA has an instruction granularity of 16, the compiler must emit that many computes.
+Physical composition of writeback (the resolution of Finding 2): after the acc values drain out of the PEs, they pass through a fixed processing pipeline — activation (an FFU fixed-point approximation, or combinational ReLU) → scale (floating-point scaling) → clip (accType → inputType) → the acc SRAM write path. These stages occupy no resource, produce no token, and have no independent lifecycle; they are intrinsic latencies on the acc read-out data path. The writeback phase window is therefore:
 
-### 2.6 `perf.token.init`
+```
+max(n, bound) + acc_scale_latency + activation_latency + acc_latency + mesh_output_delay
+```
+
+where `max(n, bound)` is the lower bound of the n-row drain itself, and `acc_scale_latency`, `activation_latency`, `acc_latency`, `mesh_output_delay` are all named target parameters. Activation is not an independent op — it is an attribute inside the writeback data path, not a resource that IR placement can reference or a demand can occupy.
+
+A and B input accesses bind to the array input window, the D preload binds to the preload window, and the C writeback binds to the writeback window; all are expressed at SRAM row request granularity (see 6.1).
+
+Instruction granularity is the compiler's responsibility: the simulator must not split `k = 1024` into 64 instances of `k = block_k`. If the target ISA has an instruction granularity of `block_k`, the compiler
+must emit that many matmuls.
+
+### 2.5 `perf.token.init`
 
 Produces an initial token and takes no operands. This op and loop-carried tokens must not be removed by DCE.
 
@@ -206,7 +218,7 @@ Distinct roots never conflict; within one root the test reduces to interval inte
 
 Two accesses contend for bank `b` exactly when both of their row-address intervals cover `b` after the configured mapping and the directions agree, or when the bank is single-ported and the directions are arbitrary.
 
-Buffers with distinct roots may well map to the same bank. That is not a conflict, since they carry no data dependency; it is contention in the performance dimension, resolved by engine arbitration (see 5.5).
+Buffers with distinct roots may well map to the same bank. That is not a conflict, since they carry no data dependency; it is contention in the performance dimension, resolved by engine arbitration (see 6.6).
 
 ### 3.4 Alignment with Generic MLIR Passes
 
@@ -236,7 +248,7 @@ The token partial order must be acyclic, including `iter_args` carry edges.
 
 The schedule on every resource must be a linear extension of the partial order `≺`. Without a `perf.schedule` annotation the schedule is taken from the default rule in 1.4; with an annotation it is taken from the annotation.
 
-A violation manifests as replay deadlock: by the readiness condition in 5.5 the op at the queue head waits for a predecessor to complete, while that predecessor can never issue because it is not at a queue head. R3 turns this class of runtime hang into a compile-time rejection.
+A violation manifests as replay deadlock: by the readiness condition in 6.5 the op at the queue head waits for a predecessor to complete, while that predecessor can never issue because it is not at a queue head. R3 turns this class of runtime hang into a compile-time rejection.
 
 The rule constrains only conflicts in which a write participates. Pure read conflicts carry no data dependency, so their order is purely a performance dimension and is left as search space for the schedule. Port and bank contention is arbitrated by priority in the engine and belongs to the same dimension.
 
@@ -258,9 +270,12 @@ Checking only the total capacity of a space is insufficient. When the total fits
 
 ### R6 Array State Provenance
 
-The PE state of every `perf.compute` must have an origin: walking back along the token chain must reach a `perf.array_init` or another `perf.compute`. Accumulating onto array register state of unknown provenance is not allowed.
+The resident PE accumulator state of every `perf.matmul` must have an origin:
 
-In addition, `array_init`, which overwrites PE register state, must be ordered against the previous tile's writeback: that writeback must complete before the init begins. This WAR dependency is carried by the token partial order, and its absence is a rejection.
+- with `accumulate = "fresh"`, the origin is its own preload phase (the D operand, or synthesized zeros), which is self-contained and always legal;
+- with `accumulate = "continue"`, walking back along the token chain must reach another `perf.matmul` on the same array resource. Accumulating onto array register state of unknown provenance is not allowed.
+
+In addition, a `matmul` whose preload phase overwrites the PE register state (`accumulate = "fresh"`) must be ordered against the previous tile's writeback: that writeback must complete before the preload begins. This WAR dependency is carried by the token partial order, and its absence is a rejection. A K-chain (`accumulate = "continue"` slices) is exempt from this WAR check between its own slices, since the resident accumulator is the chain's whole point.
 
 ### Rules and the Schedule
 
@@ -270,56 +285,69 @@ R1, R2, R4 and R5 depend only on the partial order. Replacing `perf.schedule` do
 
 ## 5. Hardware Configuration
 
-The configuration describes structure only and supplies no complete cycle formula.
+### 5.1 Hardware Description
 
-### 5.1 The Two Configuration Layers
-
-The hardware configuration is defined by two independent top-level ops:
-
-- a **design point** (`perf.target_def` with `#perf.design`), holding the physical structural parameters that DSE sweeps;
-- a **simulation prior** (`perf.prior_def` with `#perf.prior`), holding calibration results shared across one machine family.
+The configuration describes structure only and supplies no complete cycle formula. It is carried by a single `perf.target_def` (`#perf.target`), holding the physical structural parameters and the calibration corrections inline — `memory_spaces`, `executors`, `links` and `prior` all sit in the same attribute.
 
 ```mlir
-perf.target_def @systolic_npu_v1 #perf.design<
-  version = 5,
-  target_name = "systolic_npu_v1",
+perf.target_def @systolic_npu_v1 #perf.target<
+  version = 4,
+  target_name = "test_npu",
   frequency_mhz = 1000,
   memory_spaces = [
-    #perf.memspace<
+    #perf.sram<
       name = "spad",
       capacity_kib = 256, banks = 4,
       read_ports = 4, write_ports = 4,
-      port_width_bytes = 16, row_width_bytes = 16
+      port_width_bytes = 16, row_width_bytes = 16, interleave = "low"
     >,
-    #perf.memspace<
+    #perf.sram<
       name = "acc",
       capacity_kib = 64, banks = 4,
       read_ports = 1, write_ports = 1,
-      port_width_bytes = 64, row_width_bytes = 64
+      port_width_bytes = 64, row_width_bytes = 64, interleave = "low"
     >
   ],
-  dma_read_ports = 1,
-  dma_write_ports = 1,
-  arrays = 1,
-  dma_channel = #perf.dma<
-    bytes_per_cycle = 16, fixed_latency_cycles = 20,
-    max_outstanding = 8, bytes_per_burst = 64
-  >,
-  array_uarch = #perf.array<
-    topology = "systolic",
-    mesh_rows = 16, mesh_cols = 16,
-    tile_rows = 1, tile_cols = 1,
-    pe_latency_cycles = 1,
-    input_skew = true,
-    inter_tile_pipelined = true
-  >,
-  share_dram_bus = true
->
-
-perf.prior_def @gemmini_base #perf.prior<
-  version = 1,
-  target_name = "gemmini_base",
-  calibration = #perf.calibration<
+  executors = [
+    #perf.executor<
+      kind = "array", count = 1,
+      spaces = ["spad", "acc"],
+      config = #perf.array<
+        topology = "systolic",
+        mesh_rows = 16, mesh_cols = 16,
+        tile_rows = 1, tile_cols = 1,
+        pe_latency_cycles = 1,
+        input_skew = true,
+        inter_tile_pipelined = true,
+        acc_scale_latency = 4,
+        activation_latency = 1,
+        acc_latency = 2,
+        mesh_output_delay = 1
+      >
+    >,
+    #perf.executor<
+      kind = "dma_read", count = 1,
+      spaces = ["spad", "acc"],
+      config = #perf.dma<
+        read_ports = 1, write_ports = 1,
+        fixed_latency_cycles = 20,
+        max_outstanding = 8, bytes_per_burst = 64
+      >
+    >,
+    #perf.executor<
+      kind = "dma_write", count = 1,
+      spaces = ["spad", "acc"],
+      config = #perf.dma<
+        read_ports = 1, write_ports = 1,
+        fixed_latency_cycles = 20,
+        max_outstanding = 8, bytes_per_burst = 64
+      >
+    >
+  ],
+  links = [
+    #perf.link<kind = "dram_bus", count = 1, bytes_per_cycle = 16>
+  ],
+  prior = #perf.calibration<
     extra_fill_cycles = 0,
     extra_drain_cycles = 0,
     extra_preload_cycles = 0,
@@ -329,21 +357,62 @@ perf.prior_def @gemmini_base #perf.prior<
 >
 ```
 
+Note: the four physical writeback latency parameters (`acc_scale_latency`, `activation_latency`, `acc_latency`, `mesh_output_delay`) are the target-state naming. Current fixtures still approximate them with the two small constants `acc_read_scale_cycles` and `acc_read_act_cycles`; the two are not equivalent — the spec takes these four named parameters as authoritative.
+
 ### 5.2 Deriving the Contract
 
-The vocabulary of executors and links is not written by hand. `TargetModel::build` projects it from the design point and materializes it as `perf.contract_def`, observable through `perf --dump-contract`. Program IR refers only to `#perf.res<kind, index>`.
+- The vocabulary of executors, links and bank ports is not written by hand; it is derived from the target definition (`#perf.target`, single layer, with `executors`/`links`/`memory_spaces`/`prior` inline). Program IR refers only to `#perf.res<kind, index>`.
+- A single target definition must determine exactly one set of resources and parameters — memory-space geometry, link bandwidth, executor expansion and naming, and both per-family configs. There must be exactly one configuration; the verifier and the simulator must not operate on different hardware assumptions.
+- A bank port is likewise an arbitration unit that the simulator may model, but it may not be referenced by IR placement; references to storage must be in the offset+size form, for example `#perf.space<"spad", 0, 16>`.
+- The array itself must likewise be treated as **two independent arbitration units**, not one. A systolic array's occupancy splits by direction: the **fill** channel (the preload B/D stream and the compute A stream entering the array) and the **drain** channel (the writeback stream leaving the array toward the accumulator) occupy the array in opposite directions and do not exclude each other. Mutual exclusion holds only within one channel: two matmuls may not occupy `fill` at once, but the writeback drain of one matmul may overlap the preload fill of the next. This split is what makes instruction-pipelining overlap an emergent result of arbitration, rather than a hand-coded correction.
 
-Bank ports work the same way: the engine opens a ledger for each bank's read and write port from the memspace declaration. They may appear in Demands and in reports, and they may not be referenced by IR placement.
+## 6. Simulation Model
 
-### 5.3 Arbitration Priority
+### 6.1 The Demand-Ledger Model
 
-The role names in the arbitration priority table, namely `execute`, `dma_load`, `dma_store` and `zero_writer`, are client classes at the level of the target contract. When the cost model quotes a Demand it assigns the op kind to a role, and the engine judges by the table.
+The simulator does one thing: **hang every op's demand onto the timeline by token-readiness time and let arbitration proceed cycle by cycle**. Overlap is an emergent result of arbitration, not a special case.
 
-One bank mapping is currently defined, `high_bits`, meaning `bank = row / rows_per_bank`.
+- The cost model is a pure function `(op, target) -> Quote`: no queueing state, no arbitration knowledge. Every quoted cycle count is a contention-free nominal.
+- A demand is immutable hand-over data from the cost model; how it lands on a resource timeline is the resource's intrinsic arbitration, not the cost model's concern.
+
+### 6.2 Two Settlement Modes
+
+| Settlement mode | Timing | Applicable resources | Semantics |
+|---|---|---|---|
+| Queue-exclusive | Settled at declaration, whole-span exclusive | DMA channels (`max_outstanding` concurrent slots) | First-come-first-served, whole-span mutual exclusion |
+| Cycle-by-cycle | Hung at declaration, settled on the timeline | bank ports, `dram_bus` | Preemptive arbitration by priority, cycle by cycle |
+
+Occupancy is recorded as **granted fragments** — a preempted request fragments its occupancy, never a single interval that would over-count the cycles it was pushed out.
+
+### 6.3 Interleaved Declaration at Phase Granularity
+
+The simulator advances phase by phase: an op becomes ready → declare its first phase; a phase completes → declare the next; the last phase completes → mark the op done and wake successors.
+
+Declaration invariant: a phase's `window_start` is never earlier than the declaration instant; the timeline never rewrites settled history (no rollback, no invalidation, no versioning).
+
+`actual_start = max(window_start, queue-head service instant)`; queue wait does not occupy the resource — accounting starts only from `actual_start`.
+
+### 6.4 Exact Fast-Forwarding
+
+`k = min(each winner's remaining span, time to the next event)`; the winner is constant within the window, so granting k cycles at once is equivalent to granting cycle by cycle.
+
+### 6.5 Readiness and Schedule
+
+The simulator replays the compiler's order and introduces no dynamic scheduling of its own. Without a `perf.schedule` annotation, ops on the same in_order resource replay in block program order (the default rule in 1.4); with an annotation, the annotation is used (R3 already guarantees it is a linear extension of the partial order).
+
+An op is ready exactly when all of its token predecessors have completed and it sits at the head of its resource queue. A violation of the readiness condition manifests as replay deadlock (see R3).
+
+### 6.6 Arbitration Priority
+
+Judged by (priority group, declaration sequence); the smaller group wins, ties broken by declaration sequence. Role groups: `execute`(0) > `dma_load`/`dma_store`(1) > `zero_writer`(2).
+
+### 6.7 Two-Sided Transfers
+
+`dma_load`/`dma_store` are two-sided transfers: the bus side and the bank side are parallel bottlenecks, each declared as a cycle-by-cycle demand landing on its own resource, never summed serially. The window is `max(bus side, bank side)`.
 
 ---
 
-## 6. Acceptance Criteria
+## 7. Acceptance Criteria
 
 Acceptance has three levels:
 
@@ -355,25 +424,25 @@ The target is no more than 10% error on key scenarios, and it must always be sta
 
 ---
 
-## 7. Supported Scope
+## 8. Supported Scope
 
-### 7.1 IR
+### 8.1 IR
 
-`perf.alloc`, `perf.token.init`, `perf.dma_load`, `perf.dma_store`, `perf.array_init`, `perf.compute`, `perf.fence`.
+`perf.alloc`, `perf.token.init`, `perf.dma_load`, `perf.dma_store`, `perf.matmul`, `perf.fence`.
 
-### 7.2 Hardware
+### 8.2 Hardware
 
 One systolic array; a fixed OS dataflow; a banked scratchpad and accumulator, with row-address intervals, bank mapping and priority arbitration on ports; one DMA read channel; one DMA write channel; fixed DRAM latency and bandwidth.
 
-### 7.3 Simulation
+### 8.3 Simulation
 
 A single completion token; mutual exclusion expressed through phase chains and the four demand landing modes; interleaved declaration at phase granularity; the `start`, `free_at` and `done` timestamps; per-instance event-driven replay; cycle-by-cycle priority arbitration on bank ports with exact fast-forwarding.
 
 ---
 
-## 8. Gemmini Correlation Study
+## 9. Gemmini Correlation Study
 
-### 8.1 Role of Each Reference Tool
+### 9.1 Role of Each Reference Tool
 
 | Tool | Use |
 |---|---|
@@ -384,7 +453,7 @@ A single completion token; mutual exclusion expressed through phase chains and t
 
 Gemmini's storage contract, arbitration rules and compute access-stream generation are documented in `gemmini-target-profile.md`, which is authoritative for configuration instances.
 
-### 8.2 The Correlation Loop
+### 9.2 The Correlation Loop
 
 1. Pick a kernel, starting from a 64×64×64 matmul.
 2. Generate IR and a schedule with this compiler, run this simulator, and obtain `C_sim`.
@@ -395,18 +464,18 @@ Gemmini's storage contract, arbitration rules and compute access-stream generati
 
 There are two ways to construct the equivalent computation. The end-to-end route has this compiler emit Gemmini RoCC code and run it under a cycle-accurate simulator; it is the strictest and the most work. The hand-written route writes Gemmini C code whose tile, DMA and compute order mirrors the schedule in this IR, which suits quick calibration.
 
-### 8.3 Order of Error Attribution
+### 9.3 Order of Error Attribution
 
 1. DMA fixed latency and bandwidth.
 2. SRAM row request streams and bank/port arbitration, including A/B/C priority on one bank and DMA against the array.
-3. Byte counts and ports of `array_init` and writeback.
+3. Byte counts and ports of the matmul preload (bias D) and writeback streams.
 4. Array stream and initiation interval, and the `first_mac`/`last_mac` cadence.
 5. Transposer and OS row-order corrections.
 6. Cross-resource bubbles.
 
 ---
 
-## 9. Rationale for a Native MLIR Implementation
+## 10. Rationale for a Native MLIR Implementation
 
 | Rationale | Detail |
 |---|---|
@@ -426,40 +495,63 @@ The implementation shape that follows: event-driven replay preserves semantics i
 ### A.1 Hardware Configuration (target.mlir)
 
 ```mlir
-perf.target_def @systolic_npu_v1 #perf.design<
-  version = 5,
+perf.target_def @systolic_npu_v1 #perf.target<
+  version = 4,
   target_name = "systolic_npu_v1",
   frequency_mhz = 1000,
   memory_spaces = [
-    #perf.memspace<
+    #perf.sram<
       name = "spad",
       capacity_kib = 256, banks = 4,
       read_ports = 4, write_ports = 4,
-      port_width_bytes = 16, row_width_bytes = 16
+      port_width_bytes = 16, row_width_bytes = 16, interleave = "low"
     >,
-    #perf.memspace<
+    #perf.sram<
       name = "acc",
       capacity_kib = 64, banks = 4,
       read_ports = 1, write_ports = 1,
-      port_width_bytes = 64, row_width_bytes = 64
+      port_width_bytes = 64, row_width_bytes = 64, interleave = "low"
     >
   ],
-  dma_read_ports = 1,
-  dma_write_ports = 1,
-  arrays = 1,
-  dma_channel = #perf.dma<
-    bytes_per_cycle = 16, fixed_latency_cycles = 20,
-    max_outstanding = 8, bytes_per_burst = 64
-  >,
-  array_uarch = #perf.array<
-    topology = "systolic",
-    mesh_rows = 16, mesh_cols = 16,
-    tile_rows = 1, tile_cols = 1,
-    pe_latency_cycles = 1,
-    input_skew = true,
-    inter_tile_pipelined = true
-  >,
-  share_dram_bus = true
+  executors = [
+    #perf.executor<
+      kind = "array", count = 1,
+      spaces = ["spad", "acc"],
+      config = #perf.array<
+        topology = "systolic",
+        mesh_rows = 16, mesh_cols = 16,
+        tile_rows = 1, tile_cols = 1,
+        pe_latency_cycles = 1,
+        input_skew = true,
+        inter_tile_pipelined = true,
+        acc_scale_latency = 4,
+        activation_latency = 1,
+        acc_latency = 2,
+        mesh_output_delay = 1
+      >
+    >,
+    #perf.executor<
+      kind = "dma_read", count = 1,
+      spaces = ["spad", "acc"],
+      config = #perf.dma<
+        read_ports = 1, write_ports = 1,
+        fixed_latency_cycles = 20,
+        max_outstanding = 8, bytes_per_burst = 64
+      >
+    >,
+    #perf.executor<
+      kind = "dma_write", count = 1,
+      spaces = ["spad", "acc"],
+      config = #perf.dma<
+        read_ports = 1, write_ports = 1,
+        fixed_latency_cycles = 20,
+        max_outstanding = 8, bytes_per_burst = 64
+      >
+    >
+  ],
+  links = [
+    #perf.link<kind = "dram_bus", count = 1, bytes_per_cycle = 16>
+  ]
 >
 ```
 
@@ -488,21 +580,18 @@ module {
       resource = #perf.res<"dma_read", 0>
     } : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 32, 32>>, !perf.token) -> !perf.token
 
-    // array init: synthesize zeros into PE accumulators (no SRAM read)
-    %p0 = perf.array_init {
-      m = 16, n = 16,
-      resource = #perf.res<"array", 0>
-    } : () -> !perf.token
-
-    // compute
-    %c0 = perf.compute %spad_a0, %spad_b, %acc_c0 [%la, %lb, %p0] {
-      m = 16, n = 16, k = 32,
+    // matmul: zeros preload, writeback to acc. k = 16 = block_k (one
+    // instruction-pair, accumulate fresh from zeros).
+    %c0 = perf.matmul %spad_a0, %spad_b, %acc_c0 [%la, %lb] {
+      m = 16, n = 16, k = 16,
+      accumulate = "fresh",
+      preload = "zeros",
       writeback = true,
       resource = #perf.res<"array", 0>
-    } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
-         memref<512xi8, #perf.space<"spad", 32, 32>>,
+    } : (memref<256xi8, #perf.space<"spad", 0, 16>>,
+         memref<256xi8, #perf.space<"spad", 16, 16>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
-         !perf.token, !perf.token, !perf.token) -> !perf.token
+         !perf.token, !perf.token) -> !perf.token
 
     // store result
     %st0 = perf.dma_store %acc_c0, %C [%c0] {
