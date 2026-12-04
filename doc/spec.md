@@ -51,7 +51,7 @@ A resource is an object with the capacity to serve requests over time. There are
 |---|---|---|---|
 | Executor | DMA channels, arrays | Yes | Executes ops on a timeline |
 | Link | DRAM bus, shared write port | No | Appears only in cost model demands |
-| Bank port | Read/write port of each bank | No | Ledger created by the engine from the memspace declaration |
+| Bank port | Read/write port of each bank | No | Created by the simulator from the memspace declaration |
 
 Placement is an attribute of an op stating which resource instance it is bound to, written `#perf.res<kind, index>`.
 
@@ -99,9 +99,7 @@ Produces a root buffer, which is the root of alias analysis (see chapter 3):
 
 `#perf.space<name, base_row, rows>` states that the buffer occupies the local row-address interval `[base_row, base_row + rows)` inside space `name`. Shape and element type are carried by the memref type and are not duplicated as attributes. Bank is not part of the type; bank membership is derived from the row address through the configuration's bank mapping.
 
-The verifier checks two things: that `rows` agrees with memref shape × element width ÷ the configuration's `row_width_bytes` (rounded up), and that the interval does not exceed the capacity of the space.
-
-Only static row-address intervals are accepted, with `base_row` and `rows` constant, which makes bank membership statically decidable.
+`rows` must agree with the buffer's byte size (converted by the configuration's row width), and the interval must not exceed the space's capacity. Both `base_row` and `rows` must be compile-time constants — only static intervals make bank membership statically decidable.
 
 ### 2.3 `perf.dma_load` and `perf.dma_store`
 
@@ -128,14 +126,13 @@ Requirements:
 
 ### 2.4 `perf.matmul`
 
-One systolic-array instruction-pair fused into a single op: the preload phase (fill B/D into the PE weight/accumulator slots) followed by the compute phase (stream A past the resident weights, accumulating into the PE registers), with an optional final writeback phase (drain the PE registers to SRAM). This op replaces the older `array_init` + `compute` pair; the two phases are one array occupancy, not two.
+One complete array operation: an optional preload (seed the accumulators), a compute (stream the operands through, `PE += A x B`), and an optional writeback (read the results out to SRAM), all sharing a single array occupancy.
 
 ```mlir
-// Full form: bias preload, writeback to acc.
+// Full form: bias preload (D operand), writeback to acc.
 %c0 = perf.matmul %spad_a, %spad_b, %acc_d, %acc_c [%la, %lb, %ld] {
   m = 16, n = 16, k = 16,
-  accumulate = "fresh",       // COMPUTE_AND_FLIP: acc starts from D
-  preload = "bias",           // D is streamed in from SRAM
+  accumulate = "fresh",
   writeback = true,
   activation = "none",        // output transform: none/relu/igelu/softmax
   scale = 1.0,                 // scale factor (accType -> inputType)
@@ -146,11 +143,10 @@ One systolic-array instruction-pair fused into a single op: the preload phase (f
      memref<256xi32, #perf.space<"acc", 0, 16>>,
      !perf.token, !perf.token, !perf.token) -> !perf.token
 
-// Zeros preload, no writeback (an intermediate slice of a K-chain).
+// K-chain relay slice: no D operand, no writeback.
 %c1 = perf.matmul %spad_a, %spad_b, %acc_c [%la, %lb, %c0] {
   m = 16, n = 16, k = 16,
-  accumulate = "continue",    // COMPUTE_AND_STAY: keep the resident acc
-  preload = "zeros",          // no D operand, zeros are synthesized
+  accumulate = "continue",
   writeback = false,
   resource = #perf.res<"array", 0>
 } : (memref<256xi8,  #perf.space<"spad", 0, 16>>,
@@ -161,33 +157,21 @@ One systolic-array instruction-pair fused into a single op: the preload phase (f
 
 Attributes:
 
-- `m`, `n`, `k`: the true execution granularity of this instruction. All three must be positive. On a per-instruction target (`k_mode = "per_instr"`), `k` must not exceed the array's `block_k` (= mesh_rows x tile_rows); a larger logical K is emitted as a K-chain of `matmul`s by the compiler, never split by the simulator.
-- `accumulate`: `"fresh"` (the resident accumulator is seeded from the preload D source) or `"continue"` (the resident accumulator carries over from the previous matmul along the token chain).
-- `preload`: `"zeros"` (D is synthesized, no SRAM read) or `"bias"` (the D operand is streamed from SRAM, raising a bank read).
-- `writeback`: whether this instruction includes the final result writeback stage (PE registers -> SRAM).
-- `activation`: optional, the output transform mode, `"none"` (default) | `"relu"` | `"igelu"` | `"softmax"`. Only effective when `writeback = true`; `relu` is combinational, `igelu`/`softmax` are fixed-point polynomial/shift-approximation nonlinear circuits (an FFU), whose latencies differ and are given by the target parameter `activation_latency`.
-- `scale`: optional, the accType -> inputType scale factor, default 1.0. Only effective when `writeback = true`.
+- `m`, `n`, `k`: the true execution granularity of this instruction; all three must be positive and must not exceed the target array's per-instruction execution limit; a larger logical problem is emitted by the compiler as multiple instructions (e.g. a K-chain), never split by the simulator.
+- `accumulate`: `"fresh"` (the resident accumulator is reseeded) or `"continue"` (not reseeded; the resident value carries over from the previous matmul along the token chain).
+- `writeback`: whether this instruction includes the final writeback phase (PE registers -> SRAM).
+- `activation`: optional, the output transform applied during writeback, `"none"` (default) | `"relu"` | `"igelu"` | `"softmax"`; only meaningful when `writeback = true`.
+- `scale`: optional, the accType -> inputType scale factor, default 1.0; only meaningful when `writeback = true`.
 - `dataflow`: optional. When omitted, the configuration's fixed dataflow applies; when given explicitly, the value must be one of the configuration's `supported_dataflows`.
 
-Operands: `A` and `B` come from the spad space; the optional `D` operand (bias/preload source) and the `C` result come from the acc space. The operandless-D form (preload = "zeros") declares no Read effect on D and creates no RAW edge.
+Operands: `A` and `B` come from the spad space, `C` from the acc space. `D` is optional, is the bias data source, and may live in any declared memory space.
 
-Execution semantics: the resident PE accumulator is seeded by the preload phase (`zeros`, or the D operand when `preload = "bias"` and `accumulate = "fresh"`), then the compute phase accumulates `PE += A x B`. When `accumulate = "continue"`, the resident accumulator is the result of the previous `matmul` on the token chain, and its origin must be traceable (rule R6).
+Execution semantics: the instruction computes `PE = seed + A x B`. `accumulate` decides whether the PE registers are reseeded; the D operand decides the seed source:
 
-This yields the rule governing C's SRAM traffic: **C is read only by a bias-preload D operand and written only by writeback.** A matmul never raises a C bank read outside its D operand. This is a structural fact,
-not a special case driven by an attribute.
-
-Physical composition of writeback (the resolution of Finding 2): after the acc values drain out of the PEs, they pass through a fixed processing pipeline — activation (an FFU fixed-point approximation, or combinational ReLU) → scale (floating-point scaling) → clip (accType → inputType) → the acc SRAM write path. These stages occupy no resource, produce no token, and have no independent lifecycle; they are intrinsic latencies on the acc read-out data path. The writeback phase window is therefore:
-
-```
-max(n, bound) + acc_scale_latency + activation_latency + acc_latency + mesh_output_delay
-```
-
-where `max(n, bound)` is the lower bound of the n-row drain itself, and `acc_scale_latency`, `activation_latency`, `acc_latency`, `mesh_output_delay` are all named target parameters. Activation is not an independent op — it is an attribute inside the writeback data path, not a resource that IR placement can reference or a demand can occupy.
-
-A and B input accesses bind to the array input window, the D preload binds to the preload window, and the C writeback binds to the writeback window; all are expressed at SRAM row request granularity (see 6.1).
-
-Instruction granularity is the compiler's responsibility: the simulator must not split `k = 1024` into 64 instances of `k = block_k`. If the target ISA has an instruction granularity of `block_k`, the compiler
-must emit that many matmuls.
+| | D present | D absent |
+|---|---|---|
+| `"fresh"` | seed = D (bias preload, reads SRAM) | seed = 0 (synthesized by hardware, no SRAM read) |
+| `"continue"` | illegal | seed = resident PE (carries over from the previous `matmul`; origin must be traceable, R6) |
 
 ### 2.5 `perf.token.init`
 
@@ -260,11 +244,7 @@ If two accesses conflict (see 3.2), at least one is a write, and the two are inc
 
 Whether two buffers may be live at the same time is decided by the partial order, independent of text order. R5 must hold conservatively over every legal linear extension of the partial order: the looser the partial order, the larger the set that may be simultaneously live, and the more conservative the check.
 
-The check proceeds as:
-
-1. derive from the partial order an upper bound on the set of buffers that may be live at any instant (maximum antichain, or interval-overlap formulation);
-2. project each live buffer onto per-bank row occupancy through its row-address interval and the configuration's bank mapping;
-3. verify, for **every bank** of every memory instance, that the rows the live set maps onto that bank sum to no more than `rows_per_bank`.
+The check: derive from the partial order an upper bound on the set of buffers that may be live at any instant, project each live buffer onto per-bank row occupancy through its row-address interval, and verify for **every bank** of every memory instance that the rows the live set maps onto that bank sum to no more than the bank's capacity.
 
 Checking only the total capacity of a space is insufficient. When the total fits but the peak on one bank does not, a banked scratchpad cannot realize that buffer plan.
 
@@ -357,7 +337,7 @@ perf.target_def @systolic_npu_v1 #perf.target<
 >
 ```
 
-Note: the four physical writeback latency parameters (`acc_scale_latency`, `activation_latency`, `acc_latency`, `mesh_output_delay`) are the target-state naming. Current fixtures still approximate them with the two small constants `acc_read_scale_cycles` and `acc_read_act_cycles`; the two are not equivalent — the spec takes these four named parameters as authoritative.
+Note: the latencies of the stages on the writeback path are named target parameters; the spec takes these physical parameters as authoritative.
 
 ### 5.2 Deriving the Contract
 
@@ -404,7 +384,7 @@ An op is ready exactly when all of its token predecessors have completed and it 
 
 ### 6.6 Arbitration Priority
 
-Judged by (priority group, declaration sequence); the smaller group wins, ties broken by declaration sequence. Role groups: `execute`(0) > `dma_load`/`dma_store`(1) > `zero_writer`(2).
+Judged by (priority group, declaration sequence): the smaller group wins, ties broken by declaration order. The grouping principle is that an in-flight array execution must not be preempted by background traffic — on Gemmini this order is instantiated as: array execute > DMA > zero-synthesis write.
 
 ### 6.7 Two-Sided Transfers
 
@@ -436,7 +416,7 @@ One systolic array; a fixed OS dataflow; a banked scratchpad and accumulator, wi
 
 ### 8.3 Simulation
 
-A single completion token; mutual exclusion expressed through phase chains and the four demand landing modes; interleaved declaration at phase granularity; the `start`, `free_at` and `done` timestamps; per-instance event-driven replay; cycle-by-cycle priority arbitration on bank ports with exact fast-forwarding.
+A single completion token; mutual exclusion expressed through phase chains and demand landing; interleaved declaration at phase granularity; event-driven replay; cycle-by-cycle priority arbitration on bank ports with exact fast-forwarding.
 
 ---
 
@@ -585,7 +565,6 @@ module {
     %c0 = perf.matmul %spad_a0, %spad_b, %acc_c0 [%la, %lb] {
       m = 16, n = 16, k = 16,
       accumulate = "fresh",
-      preload = "zeros",
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<256xi8, #perf.space<"spad", 0, 16>>,

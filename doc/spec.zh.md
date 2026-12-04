@@ -52,7 +52,7 @@ $$
 | --------- | --------------------- | ---------------------- | ----------------------------------- |
 | Executor  | DMA 通道、阵列        | 是                     | 在时间线上执行 op                   |
 | Link      | DRAM bus、共享写端口  | 否                     | 只出现在成本模型的 demand 里        |
-| Bank port | 每个 bank 的读/写端口 | 否                     | 引擎根据 memspace 声明创建的 ledger |
+| Bank port | 每个 bank 的读/写端口 | 否                     | 由仿真器根据 memspace 声明创建 |
 
 Placement 是 op 的属性，声明它绑定到哪个资源实例，写作 `#perf.res<kind, index>`。
 
@@ -100,9 +100,7 @@ Placement 是 op 的属性，声明它绑定到哪个资源实例，写作 `#per
 
 `#perf.space<name, base_row, rows>` 声明 buffer 在名为 `name` 的 space 内占据本地行地址区间 `[base_row, base_row + rows)`。shape 和元素类型由 memref 类型携带，不作为属性重复声明。bank 不属于类型；bank 归属通过配置的 bank 映射从行地址推导。
 
-verifier 检查两件事：`rows` 是否等于 memref shape × 元素宽度 ÷ 配置的 `row_width_bytes`（向上取整），以及区间是否超出该 space 的容量。
-
-只接受静态行地址区间，即 `base_row` 和 `rows` 都是常量，这样 bank 归属可静态判定。
+`rows` 必须与 buffer 的字节数一致（按配置的行宽换算），且区间不得超出该 space 的容量。`base_row` 与 `rows` 都必须是编译期常量——只有静态区间，bank 归属才可静态判定。
 
 ### 2.3 `perf.dma_load` 与 `perf.dma_store`
 
@@ -129,14 +127,13 @@ verifier 检查两件事：`rows` 是否等于 memref shape × 元素宽度 ÷ �
 
 ### 2.4 `perf.matmul`
 
-把一条脉动阵列"指令对"融合成单个 op：preload 相位（把 B/D 灌进 PE 的权重/累加器槽），随后 compute 相位（让 A 流过驻留的权重，在 PE 寄存器里累加），以及可选的 writeback 相位（把 PE 寄存器 drain 到 SRAM）。本 op 取代旧的 `array_init` + `compute` 二元组——preload 和 compute 是一次阵列占用的两个相位，不是两次占用。
+一次完整的阵列操作：可选的 preload（播种累加器）、compute（流入操作数并累加，`PE += A × B`）、可选的 writeback（把结果读出到 SRAM），三者共享一次阵列占用。
 
 ```mlir
-// 完整形态：bias preload，写回 acc。
+// 完整形态：bias preload（有 D operand），写回 acc。
 %c0 = perf.matmul %spad_a, %spad_b, %acc_d, %acc_c [%la, %lb, %ld] {
   m = 16, n = 16, k = 16,
-  accumulate = "fresh",       // COMPUTE_AND_FLIP: acc 从 D 起步
-  preload = "bias",           // D 从 SRAM 流入
+  accumulate = "fresh",
   writeback = true,
   activation = "none",        // 输出变换模式: none/relu/igelu/softmax
   scale = 1.0,                 // scale 因子 (accType -> inputType)
@@ -147,11 +144,10 @@ verifier 检查两件事：`rows` 是否等于 memref shape × 元素宽度 ÷ �
      memref<256xi32, #perf.space<"acc", 0, 16>>,
      !perf.token, !perf.token, !perf.token) -> !perf.token
 
-// zeros preload、不写回（K 链的中间切片）。
+// K 链接力切片：无 D operand，不写回。
 %c1 = perf.matmul %spad_a, %spad_b, %acc_c [%la, %lb, %c0] {
   m = 16, n = 16, k = 16,
-  accumulate = "continue",    // COMPUTE_AND_STAY: 保留驻留的 acc
-  preload = "zeros",          // 无 D operand，zeros 由硬件合成
+  accumulate = "continue",
   writeback = false,
   resource = #perf.res<"array", 0>
 } : (memref<256xi8,  #perf.space<"spad", 0, 16>>,
@@ -162,31 +158,21 @@ verifier 检查两件事：`rows` 是否等于 memref shape × 元素宽度 ÷ �
 
 属性：
 
-- `m`、`n`、`k`：本指令的真实执行粒度，三者都必须为正。在 per-instruction 目标（`k_mode = "per_instr"`）上，`k` 不得超过阵列的 `block_k`（= mesh_rows × tile_rows）；更大的逻辑 K 由编译器拆成一串 `matmul` K 链，仿真器绝不拆分。
-- `accumulate`：`"fresh"`（驻留累加器由 preload 的 D 源播种）或 `"continue"`（驻留累加器沿 token 链继承自上一个 matmul）。
-- `preload`：`"zeros"`（D 由硬件合成，不读 SRAM）或 `"bias"`（D operand 从 SRAM 流入，产生一次 bank 读）。
-- `writeback`：本指令是否包含最终结果写回相位（PE 寄存器 → SRAM）。
-- `activation`：可选，输出变换模式，`"none"`（默认）| `"relu"` | `"igelu"` | `"softmax"`。仅在 `writeback = true` 时生效；`relu` 是组合逻辑，`igelu`/`softmax` 是定点多项式/移位逼近的非线性电路（FFU），它们的延迟不同，由 target 参数 `activation_latency` 给出。
-- `scale`：可选，accType → inputType 的缩放因子，默认 1.0。仅在 `writeback = true` 时生效。
+- `m`、`n`、`k`：本指令的真实执行粒度，三者都必须为正，且不得超过目标阵列单条指令的执行上限；更大的逻辑问题由编译器拆成多条指令（如 K 链），仿真器绝不拆分。
+- `accumulate`：`"fresh"`（重新播种驻留累加器）或 `"continue"`（不播种，接力 token 链上上一个 matmul 的驻留值）。
+- `writeback`：本指令是否包含最终写回相位（PE 寄存器 → SRAM）。
+- `activation`：可选，writeback 期间施加的输出变换，`"none"`（默认）| `"relu"` | `"igelu"` | `"softmax"`；仅在 `writeback = true` 时有意义。
+- `scale`：可选，accType → inputType 的缩放因子，默认 1.0；仅在 `writeback = true` 时有意义。
 - `dataflow`：可选。省略时取配置的固定 dataflow；显式给出时，值必须是配置的 `supported_dataflows` 之一。
 
-operand：`A` 和 `B` 来自 spad space；`C` 结果来自 acc space。可选的 `D` operand（bias/preload 源）可来自任意已声明的 memory space——Gemmini 的 `preload(D, C)` 从 spad 读 int8 bias tile，而经典的部分和 preload 从 acc 读。bank 归属由 D 自己的 `#perf.space` 行区间推导，demand 按其 space 的几何生成。无 D operand 的形态（`preload = "zeros"`）不声明对 D 的 Read effect，也不产生 RAW 边。
+operand：`A`、`B` 来自 spad space，`C` 来自 acc space。`D` 可选，是 bias 的数据源，可在任意已声明的 memory space。
 
-执行语义：驻留的 PE 累加器先由 preload 相位播种（`zeros`，或 `preload = "bias"` 且 `accumulate = "fresh"` 时的 D operand），随后 compute 相位累加 `PE += A × B`。当 `accumulate = "continue"` 时，驻留累加器是 token 链上上一个 `matmul` 的结果，其来源必须可追溯（规则 R6）。
+执行语义：本指令计算 `PE = seed + A × B`。`accumulate` 决定 PE 是否重新播种，D operand 决定种子来源：
 
-由此得到 C 的 SRAM 流量规则：**C 只被 bias preload 的 D operand 读、只被 writeback 写**。除 D operand 外，matmul 绝不产生对 C bank 的读。这是结构性事实，不是由属性驱动的特例。
-
-writeback 的物理构成（发现二的收尾）：acc 值从 PE 流出后，要经过一条固定的处理流水——activation（FFU 定点逼近或 RELU 组合逻辑）→ scale（浮点缩放）→ clip（accType → inputType）→ acc SRAM 写路径。这些段不占资源、不产 token、没有独立生命周期，只是 acc 读出数据通路上的固有延迟。因此 writeback 相位的时间窗口为：
-
-```
-max(n, bound) + acc_scale_latency + activation_latency + acc_latency + mesh_output_delay
-```
-
-其中 `max(n, bound)` 是 n 行流出本身的下界，`acc_scale_latency`、`activation_latency`、`acc_latency`、`mesh_output_delay` 都是 target 的命名参数。activation 不作为独立 op 存在——它是 writeback 数据通路内的属性，不是一个可被 IR placement 引用、可被 demand 占用的资源。
-
-A、B 的输入访问绑定到阵列输入窗口，D preload 绑定到 preload 窗口，C writeback 绑定到 writeback 窗口；三者都以 SRAM 行请求粒度表达（见 6.1）。
-
-指令粒度是编译器的责任：仿真器绝不把 `k = 1024` 拆成 64 个 `k = block_k`。若目标 ISA 的指令粒度是 `block_k`，编译器必须发出那么多个 matmul。
+| | 有 D | 无 D |
+|---|---|---|
+| `"fresh"` | seed = D（bias preload，读 SRAM） | seed = 0（硬件合成，不读 SRAM） |
+| `"continue"` | 非法 | seed = PE 原值（接力上一个 matmul，来源须可追溯，R6） |
 
 ### 2.5 `perf.token.init`
 
@@ -259,11 +245,7 @@ token 偏序必须无环，包括 `iter_args` 的携带边。
 
 两个 buffer 是否可同时存活，由偏序决定，与文本顺序无关。R5 必须对偏序的每一个合法线性扩张保守成立：偏序越松，可能同时存活的集合越大，检查越保守。
 
-检查步骤：
-
-1. 从偏序推导任意时刻可能存活的 buffer 集合的上界（最大反链，或区间重叠形式化）；
-2. 把每个存活 buffer 按其行地址区间和配置的 bank 映射投影到逐 bank 行占用；
-3. 对每个 memory 实例的**每个 bank** 验证：存活集合映射到该 bank 的行数之和不超过 `rows_per_bank`。
+检查要点：从偏序推出任意时刻可能同时存活的 buffer 集合上界，把每个存活 buffer 按其行地址区间投影到逐 bank 占用，然后对每个 memory 实例的**每个 bank** 验证：存活集合映射到该 bank 的行数之和不超过该 bank 的容量。
 
 只检查 space 总容量是不够的。当总量放得下但某个 bank 的峰值放不下时，分 bank 的 scratchpad 无法实现该 buffer 方案。
 
@@ -356,7 +338,7 @@ perf.target_def @systolic_npu_v1 #perf.target<
 >
 ```
 
-说明：writeback 的四个物理延迟参数（`acc_scale_latency`、`activation_latency`、`acc_latency`、`mesh_output_delay`）是目标态命名。当前 fixture 仍以 `acc_read_scale_cycles`、`acc_read_act_cycles` 两个小常数近似它们，二者不等价——spec 以这四个命名参数为准。
+说明：writeback 通路上各段的延迟都是 target 的命名参数，规格以这些物理参数为准。
 
 ### 5.2 派生契约
 
@@ -408,7 +390,7 @@ perf.target_def @systolic_npu_v1 #perf.target<
 
 ### 6.6 仲裁优先级
 
-按 (优先级组, 申报序号) 判定，组小者优先；同组按申报序号。role 分组：`execute`(0) > `dma_load`/`dma_store`(1) > `zero_writer`(2)。
+按（优先级组, 申报序号）判定：组小者优先，同组按申报先后。优先级分组的原则是让进行中的阵列执行不被后台流量打断——Gemmini 上这一顺序实例化为：阵列执行 > DMA > 零合成写。
 
 ### 6.7 双侧传输
 
@@ -440,7 +422,7 @@ perf.target_def @systolic_npu_v1 #perf.target<
 
 ### 8.3 仿真
 
-单个完成 token；通过 phase 链和四种 demand 落地模式表达互斥；按相位粒度交错申报；`start`、`free_at`、`done` 时间戳；逐实例事件驱动 replay；bank 端口逐拍优先级仲裁，带精确快进。
+单个完成 token；通过 phase 链与 demand 落地表达互斥；按相位粒度交错申报；事件驱动 replay；bank 端口逐拍优先级仲裁，带精确快进。
 
 ---
 
@@ -591,7 +573,6 @@ module {
     %c0 = perf.matmul %spad_a0, %spad_b, %acc_c0 [%la, %lb] {
       m = 16, n = 16, k = 16,
       accumulate = "fresh",
-      preload = "zeros",
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<256xi8, #perf.space<"spad", 0, 16>>,
