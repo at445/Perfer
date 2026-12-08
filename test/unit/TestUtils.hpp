@@ -26,6 +26,7 @@
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/Parser/Parser.h"
 
+#include "llvm/ADT/StringMap.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -165,6 +166,10 @@ protected:
     return dataDir + "/" + feature.str() + "/input/program.mlir";
   }
 
+  std::string expectedPath(llvm::StringRef feature) const {
+    return dataDir + "/" + feature.str() + "/expected.mlir";
+  }
+
   // Parse a feature's input program; null ref when unreadable/invalid.
   mlir::OwningOpRef<mlir::ModuleOp> parseProgram(llvm::StringRef feature) {
     auto bufferOr = llvm::MemoryBuffer::getFile(programPath(feature));
@@ -172,6 +177,82 @@ protected:
       return nullptr;
     return mlir::parseSourceString<mlir::ModuleOp>((*bufferOr)->getBuffer(),
                                                    &context);
+  }
+
+  // Read a feature's expected.mlir golden; "" on failure.
+  std::string readExpected(llvm::StringRef feature) const {
+    return readFile(expectedPath(feature));
+  }
+
+  // Dump a module to text and compare against the feature's expected.mlir
+  // golden. SSA value names on both sides are normalized to positional
+  // placeholders (%v_0, %v_1, ...) by first-occurrence order, so the golden
+  // is not coupled to the IRPrinter's auto-numbering and the comparison is
+  // structural (op sequence + use-def relations), not name-based.
+  //
+  // Returns true when the normalized dump equals the normalized golden.
+  bool matchesGolden(mlir::ModuleOp mod, llvm::StringRef feature) const {
+    std::string actual = dumpNormalized(mod);
+    std::string expected = normalizeText(readExpected(feature));
+    return actual == expected;
+  }
+
+  // Dump a module to normalized text (SSA names -> %v_N placeholders).
+  // Appends the trailing newline that --dump-expanded emits after the
+  // module, so the dump and the golden file terminate identically.
+  std::string dumpNormalized(mlir::ModuleOp mod) const {
+    std::string text;
+    llvm::raw_string_ostream os(text);
+    mod.print(os);
+    os << "\n";
+    os.flush();
+    return normalizeText(text);
+  }
+
+private:
+  // Normalize SSA names in MLIR text: every %<word> token is renumbered by
+  // first-occurrence order to %v_0, %v_1, ...
+  static std::string normalizeText(llvm::StringRef text) {
+    std::string out;
+    llvm::raw_string_ostream norm(out);
+    llvm::StringMap<int> nameToIdx;
+    int next = 0;
+    llvm::StringRef buf = text;
+    while (!buf.empty()) {
+      auto pos = buf.find('%');
+      if (pos == llvm::StringRef::npos) {
+        norm << buf;
+        break;
+      }
+      norm << buf.take_front(pos);
+      buf = buf.drop_front(pos);
+      // Consume the '%' itself, then scan the SSA name characters.
+      buf = buf.drop_front(1); // skip '%'
+      size_t len = 0;
+      while (len < buf.size() &&
+             (llvm::isAlnum(buf[len]) || buf[len] == '_' || buf[len] == '.' ||
+              buf[len] == '$' || buf[len] == '-')) {
+        ++len;
+      }
+      std::string name = buf.take_front(len).str();
+      buf = buf.drop_front(len);
+      // A '%' not followed by a valid SSA-name character (e.g. in a comment
+      // like "100%") is not an SSA value: emit it literally and continue.
+      if (len == 0) {
+        norm << "%";
+        continue;
+      }
+      auto it = nameToIdx.find(name);
+      int idx;
+      if (it == nameToIdx.end()) {
+        idx = next++;
+        nameToIdx[name] = idx;
+      } else {
+        idx = it->second;
+      }
+      norm << "%v_" << idx;
+    }
+    return out;
   }
 };
 

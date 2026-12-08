@@ -11,8 +11,11 @@ target_link_libraries(perf PRIVATE
   MLIRPerfAnalysis
   MLIRPerfDialect
   MLIRPerfSim
+  MLIRPerfTransforms
   MLIRParser
   MLIRFuncDialect
+  MLIRArithDialect
+  MLIRSCFDialect
   MLIRSupport
   MLIRIR
 )
