@@ -43,7 +43,7 @@ Two independent tiles with tile-1 DMA loads issued independently of compute(t0),
 
 ### a5_preload_bias — preload with bias
 
-out = A·B + D, where `preload(D, C)` reads a bias tile into the PEs (operand-form `array_init`). The bias-preload fill path costs more than zero-synthesis: D must be read out of the accumulator SRAM and poured into the PE registers across the array's fill channel. This is modelled structurally as `bias_pour_cycles=24` on the array executor, charged only on `preload="bias"` fills. Together with the TLB correction on its two DMA ops (2×3=6), this replaces the earlier flat `extra_preload=32` patch with two physically attributed corrections; the residual -2 cycles (-0.61%) is within noise.
+out = A·B + D, where `preload(D, C)` reads a bias tile into the PEs (operand-form `array_init`). The bias-preload fill path costs more than zero-synthesis: D must be read out of the accumulator SRAM and poured into the PE registers across the array's fill channel. This is modelled structurally as `bias_pour_cycles=24` on the array executor, charged only on D-present (bias) preloads. Together with the TLB correction on its two DMA ops (2×3=6), this replaces the earlier flat `extra_preload=32` patch with two physically attributed corrections; the residual -2 cycles (-0.61%) is within noise.
 
 ## Calibration parameters (orthogonal by mechanism)
 

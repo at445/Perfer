@@ -61,7 +61,7 @@ module {
     // stays in the array, Gemmini's GARBAGE target).
     %c_0 = perf.matmul %a0, %b0, %c0 [%la0, %lb0] {
       m = 16, n = 16, k = 16,
-      accumulate = "fresh", preload = "zeros", writeback = false,
+      accumulate = "fresh", writeback = false,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
          memref<512xi8, #perf.space<"spad", 128, 32>>,
@@ -71,7 +71,7 @@ module {
     // Slices 1..2: accumulate onto the PE state (token chain carries it, R6).
     %c_1 = perf.matmul %a1, %b1, %c0 [%la1, %lb1, %c_0] {
       m = 16, n = 16, k = 16,
-      accumulate = "continue", preload = "zeros", writeback = false,
+      accumulate = "continue", writeback = false,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 32, 32>>,
          memref<512xi8, #perf.space<"spad", 160, 32>>,
@@ -80,7 +80,7 @@ module {
 
     %c_2 = perf.matmul %a2, %b2, %c0 [%la2, %lb2, %c_1] {
       m = 16, n = 16, k = 16,
-      accumulate = "continue", preload = "zeros", writeback = false,
+      accumulate = "continue", writeback = false,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 64, 32>>,
          memref<512xi8, #perf.space<"spad", 192, 32>>,
@@ -90,7 +90,7 @@ module {
     // Slice 3: final accumulation with writeback to C.
     %c_3 = perf.matmul %a3, %b3, %c0 [%la3, %lb3, %c_2] {
       m = 16, n = 16, k = 16,
-      accumulate = "continue", preload = "zeros", writeback = true,
+      accumulate = "continue", writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 96, 32>>,
          memref<512xi8, #perf.space<"spad", 224, 32>>,

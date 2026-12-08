@@ -26,7 +26,7 @@ module {
     %c0 = perf.matmul %sa, %sb, %acc [%la] {
       m = 16, n = 16, k = 32,
       accumulate = "fresh",
-      preload = "zeros",
+      
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<256xi8, strided<[1], offset: 0>, #perf.space<"spad", 0, 32>>,

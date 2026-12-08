@@ -43,7 +43,7 @@ module {
     // Tile (0,0)
     %c00t = perf.matmul %a0, %b0, %c00 [%la0, %lb0] {
       m = 16, n = 16, k = 16,
-      accumulate = "fresh", preload = "zeros", writeback = true,
+      accumulate = "fresh", writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>, memref<512xi8, #perf.space<"spad", 64, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>, !perf.token, !perf.token) -> !perf.token
@@ -53,7 +53,7 @@ module {
     // Tile (0,1)
     %c01t = perf.matmul %a0, %b1, %c01 [%la0, %lb1, %c00t] {
       m = 16, n = 16, k = 16,
-      accumulate = "fresh", preload = "zeros", writeback = true,
+      accumulate = "fresh", writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>, memref<512xi8, #perf.space<"spad", 96, 32>>,
          memref<256xi32, #perf.space<"acc", 16, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token
@@ -63,7 +63,7 @@ module {
     // Tile (1,0)
     %c10t = perf.matmul %a1, %b0, %c10 [%la1, %lb0, %c01t] {
       m = 16, n = 16, k = 16,
-      accumulate = "fresh", preload = "zeros", writeback = true,
+      accumulate = "fresh", writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 32, 32>>, memref<512xi8, #perf.space<"spad", 64, 32>>,
          memref<256xi32, #perf.space<"acc", 32, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token
@@ -73,7 +73,7 @@ module {
     // Tile (1,1)
     %c11t = perf.matmul %a1, %b1, %c11 [%la1, %lb1, %c10t] {
       m = 16, n = 16, k = 16,
-      accumulate = "fresh", preload = "zeros", writeback = true,
+      accumulate = "fresh", writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 32, 32>>, memref<512xi8, #perf.space<"spad", 96, 32>>,
          memref<256xi32, #perf.space<"acc", 48, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token

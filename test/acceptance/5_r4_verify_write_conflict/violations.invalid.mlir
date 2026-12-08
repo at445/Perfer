@@ -50,7 +50,7 @@ module {
     %c0 = perf.matmul %SA0, %SB, %ACC [%la0, %lb] {
       m = 16, n = 16, k = 32,
       accumulate = "continue",
-      preload = "zeros",
+      
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
@@ -61,7 +61,7 @@ module {
     %c1 = perf.matmul %SA1, %SB, %ACC [%la1, %lb] {
       m = 16, n = 16, k = 32,
       accumulate = "continue",
-      preload = "zeros",
+      
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 32, 32>>,
@@ -95,7 +95,7 @@ module {
     %c0 = perf.matmul %SA0, %SB, %ACC [%la0, %lb] {
       m = 16, n = 16, k = 32,
       accumulate = "fresh",
-      preload = "zeros",
+      
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
@@ -134,7 +134,7 @@ module {
     %c0 = perf.matmul %SA, %SB, %ACC [%la, %lb] {
       m = 16, n = 16, k = 32,
       accumulate = "fresh",
-      preload = "zeros",
+      
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
@@ -152,7 +152,7 @@ module {
   }
 }
 
-// matmul with preload = "bias" reads the old partial sums while a previous
+// matmul with a D operand (bias preload) reads the old partial sums while a previous
 // matmul's writeback into the same accumulator has not completed. The
 // preload's D read conflicts with the earlier matmul's C write, unordered.
 module {
@@ -173,7 +173,7 @@ module {
     %c0 = perf.matmul %SA, %SB, %ACC [%la, %lb] {
       m = 16, n = 16, k = 32,
       accumulate = "fresh",
-      preload = "zeros",
+      
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
@@ -186,7 +186,7 @@ module {
     %c1 = perf.matmul %SA, %SB, %ACC, %ACC [%free] {
       m = 16, n = 16, k = 32,
       accumulate = "fresh",
-      preload = "bias",
+      
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,

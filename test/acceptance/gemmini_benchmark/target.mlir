@@ -17,7 +17,7 @@
 //     absorbs TLB; it is NOT the bare DRAM fixed latency and will be
 //     retired when a Ramulator-grade DRAM model lands.
 //   - bias_pour_cycles = 24: fill-channel pour cost of reading D from the
-//     accumulator SRAM into the PE registers on preload="bias". Together
+//     accumulator SRAM into the PE registers on D-present (bias) preloads. Together
 //     with the TLB correction on the case's two DMA ops (2x4=8) it replaces
 //     the earlier flat extra_preload=32 patch with physically attributed
 //     corrections (8 TLB + 24 pour).

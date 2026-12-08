@@ -243,13 +243,13 @@ public:
 /// Quotes matmul (fused preload+compute+optional writeback), at SRAM
 /// row-request granularity.
 ///
-/// matmul, accumulate = "fresh" + preload = "zeros" (zero synthesis):
+/// matmul, accumulate = "fresh" without D (zero synthesis):
 ///   Phase "preload": the zero-writer CycleDemand on the acc bank port
 ///                    fills the PE registers. No SRAM read is raised.
 ///
-/// matmul, accumulate = "fresh" + preload = "bias" (pour partial sums):
-///   Phase "preload": reads the acc bank via an "execute" CycleDemand.
-///                    This is the only C read in the whole dialect.
+/// matmul, accumulate = "fresh" with D (bias preload, pour partial sums):
+///   Phase "preload": reads the D bank via an "execute" CycleDemand.
+///                    This is the only C-family read in the whole dialect.
 ///
 /// matmul, accumulate = "continue": no preload phase; the resident
 /// accumulator is inherited from the previous matmul along the token
@@ -265,8 +265,9 @@ public:
 ///                      CycleDemand of n rows on the acc bank port.
 ///   Phase "tail":      pure time tail, no resource.
 ///
-/// A matmul never raises a C bank read outside of preload = "bias" —
-/// C is written only by writeback (structural rule, core spec section 2.4).
+/// A matmul never raises a C bank read outside of the D-present preload
+/// form — C is written only by writeback (structural rule, core spec
+/// section 2.4).
 class SystolicOsCostModel : public CostModel {
 public:
   using CostModel::CostModel;

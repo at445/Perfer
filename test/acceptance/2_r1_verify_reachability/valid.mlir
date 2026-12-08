@@ -28,7 +28,7 @@ module {
     %c0 = perf.matmul %spad_a, %spad_b, %acc_c [%la, %lb] {
       m = 16, n = 16, k = 32,
       accumulate = "fresh",
-      preload = "zeros",
+      
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
@@ -45,7 +45,7 @@ module {
     return
   }
 
-  // matmul with preload = "bias": reads old partial sums from the acc
+  // matmul with a D operand (bias preload): reads old partial sums from the acc
   // space as the D operand. The token orders it after the matmul that
   // produced them. Placed on array#1 to keep the module-level R6 WAR
   // check scoped per array.
@@ -56,7 +56,7 @@ module {
     %c0 = perf.matmul %spad, %spad, %acc [%t] {
       m = 16, n = 16, k = 32,
       accumulate = "fresh",
-      preload = "zeros",
+      
       writeback = true,
       resource = #perf.res<"array", 1>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
@@ -68,7 +68,7 @@ module {
     %c1 = perf.matmul %spad, %spad, %acc, %acc [%c0] {
       m = 16, n = 16, k = 32,
       accumulate = "fresh",
-      preload = "bias",
+      
       writeback = true,
       resource = #perf.res<"array", 1>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,

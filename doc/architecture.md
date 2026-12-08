@@ -265,10 +265,10 @@ transfer    nominal=max(busCycles, bankBound)
 ```text
 [host]       host_issue > 0：同上
 [preload]    accumulate="fresh" 时存在：
-             preload="zeros"：BlockFollow(array) + 单一 CycleDemand("acc_bank#0.wr", Write, "fill",
+             D 缺失（零合成）：BlockFollow(array) + 单一 CycleDemand("acc_bank#0.wr", Write, "fill",
                              ceil(ceil(m*n*4/row_width)/banks), ZeroWriter)
                              — zero 合成写 PE 寄存器，不读 SRAM；单一聚合写口
-             preload="bias" ：BlockFollow(array) + per-bank CycleDemand(acc rd, Execute, "fill")
+             D 存在（bias） ：BlockFollow(array) + per-bank CycleDemand(acc rd, Execute, "fill")
                              nominal = max(span_i) + bias_pour — 全 dialect 唯一的 C 读
 [addr_setup] accumulate="continue" 且 addr_setup > 0 时存在：
              nominal=addr_setup，BlockFollow(array) — 阵列地址控制器占用，无 SRAM demand
@@ -282,7 +282,7 @@ input        nominal = max(skewWindow, boundA, boundB)
 tail         纯时间尾巴，nominal=0，无 demand
 ```
 
-`isolatedLowerBound = Σ nominalWindow`（host nominal=0 不计入）。matmul 除 `preload="bias"` 外永不产生 C 读（结构性规则）。
+`isolatedLowerBound = Σ nominalWindow`（host nominal=0 不计入）。matmul 除 D 存在（bias preload）外永不产生 C 读（结构性规则）。
 
 ### 4.6 共享 helper
 

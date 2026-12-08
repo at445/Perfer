@@ -213,13 +213,15 @@ def Perf_MatmulOp : Perf_MemEffectOp<"matmul",
     the old array_init + compute pair.
 
     `accumulate`: "fresh" — the resident accumulator is seeded by the
-    preload phase (zeros, or the D operand when preload = "bias");
-    "continue" — the resident accumulator carries over from the previous
-    matmul along the token chain.
+    preload phase (zeros synthesized by hardware when D is absent, or
+    the D operand when D is present); "continue" — the resident
+    accumulator carries over from the previous matmul along the token
+    chain.
 
-    `preload`: "zeros" — D is synthesized by hardware, no SRAM read;
-    "bias" — the D operand flows in from SRAM, producing an acc bank
-    read.
+    The D operand decides the seed source: with accumulate = "fresh",
+    D present means seed = D (bias preload, reads SRAM), D absent means
+    seed = 0 (synthesized by hardware, no SRAM read). With accumulate =
+    "continue", D must be absent; the seed is the resident PE state.
 
     `writeback`: whether this instruction includes a final writeback
     phase (PE registers → SRAM).
@@ -234,11 +236,11 @@ def Perf_MatmulOp : Perf_MemEffectOp<"matmul",
 
     Operands: A and B come from spad space; C is the accumulate target in
     acc space (always present, whether or not this instruction carries the
-    writeback phase); optional D (bias/preload source) comes from acc
-    space and appears after C in the operand list — trailing position
-    keeps the parser unambiguous when D is absent. The no-D-operand form
-    (preload = "zeros") declares no Read effect on D and produces no
-    RAW edge.
+    writeback phase); optional D (bias/preload source) may live in any
+    declared memory space and appears after C in the operand list —
+    trailing position keeps the parser unambiguous when D is absent. The
+    no-D-operand form declares no Read effect on D and produces no RAW
+    edge.
   }];
   let arguments = (ins
     AnyMemRef:$a,
@@ -250,7 +252,6 @@ def Perf_MatmulOp : Perf_MemEffectOp<"matmul",
     I64Attr:$n,
     I64Attr:$k,
     StrAttr:$accumulate,
-    StrAttr:$preload,
     BoolAttr:$writeback,
     OptionalAttr<StrAttr>:$activation,
     OptionalAttr<F32Attr>:$scale,
