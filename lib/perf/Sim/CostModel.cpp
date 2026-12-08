@@ -348,11 +348,11 @@ SystolicOsCostModel::evalMatmul(MatmulOp op) const {
     est.phases.push_back(std::move(host));
   }
 
-  // Phase 1: preload (only when accumulate = "fresh")
+  // Phase 1: prefill (only when accumulate = "fresh")
   if (op.getAccumulate() == "fresh") {
-    Phase preload;
-    preload.name = "preload";
-    preload.demands.push_back(
+    Phase prefill;
+    prefill.name = "prefill";
+    prefill.demands.push_back(
         std::make_unique<BlockFollowDemand>(channel, "array"));
 
     if (op.getPreload() == "bias") {
@@ -370,9 +370,9 @@ SystolicOsCostModel::evalMatmul(MatmulOp op) const {
       for (auto &d : bankDemands(*accSpace, range->first, range->second,
                                  Direction::Read, "fill", Role::Execute)) {
         bound = std::max(bound, d->span);
-        preload.demands.push_back(std::move(d));
+        prefill.demands.push_back(std::move(d));
       }
-      preload.nominalWindow = bound + array->biasPourCycles;
+      prefill.nominalWindow = bound + array->biasPourCycles;
     } else {
       // Zeros preload: synthesize zeros via zero-writer path.
       const auto space = target_.findMemSpace("acc");
@@ -381,11 +381,11 @@ SystolicOsCostModel::evalMatmul(MatmulOp op) const {
       const int64_t rowsPerC = llvm::divideCeil(
           m * n * 4, space->rowWidthBytes); // i32 partial sums
       const int64_t span = llvm::divideCeil(rowsPerC, space->banks);
-      preload.demands.push_back(std::make_unique<CycleDemand>(
+      prefill.demands.push_back(std::make_unique<CycleDemand>(
           "acc_bank#0.wr", Direction::Write, "fill", span, Role::ZeroWriter));
-      preload.nominalWindow = span;
+      prefill.nominalWindow = span;
     }
-    est.phases.push_back(std::move(preload));
+    est.phases.push_back(std::move(prefill));
   }
 
   // Phase 1b: address setup for continue slices. Models the RTL preload
