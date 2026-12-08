@@ -164,6 +164,7 @@ classDiagram
     class Quote {
         +SmallVector~Phase, 4~ phases
         +int64_t isolatedLowerBound
+        +int lastInputPhase
         +str() string
     }
 
@@ -395,8 +396,10 @@ classDiagram
     class PlaybackEngine {
         -SmallVector~ResourceId~ placement_
         -SmallVector~SmallVector~OpId~~ preds_
+        -SmallVector~SmallVector~int~~ releasePhase_
         -SmallVector~Quote~ quotes_
         -DenseMap~OpId, int64_t~ doneTime_
+        -DenseMap~OpId, DenseMap~int, int64_t~~ phaseDoneTime_
         -DenseSet~OpId~ doneSet_
         -SmallVector~ResourceId~ resources_
         -StringMap~SmallVector~OpId~~ queues_
@@ -609,10 +612,11 @@ sequenceDiagram
 ### 6.6 引擎要点
 
 1. **统一申报，phase 级粒度**：op ready → 申报首个 phase；phase 完成 → 申报下一个；末 phase 完成 → 记 done、唤醒后继；
-2. **申报不变式**：windowStart 不早于申报时刻；逐拍仲裁只在游标处 → 已结算历史不可变，无回滚、无失效传播；
-3. **精确快进**：k = min(各胜者剩余 span, 距下一事件)；胜者在窗口内恒定，一次授予 k 拍等价于逐拍；
-4. **fifo 与 bank 物理隔离**：fifo 结算在申报时刻，bank/总线仲裁在时间轴上——fifo 排队序永远是程序序；
-5. **死锁兜底**：无 pending 事件但仍有未完成 op → `report_fatal_error`（R3 应在编译期拒绝）。
+2. **phase 级 token 释放**：每条 token 边的释放点按生产者 Quote 推导——WAR 边（消费者只写不读，如 dma_load 覆写 matmul 的输入 buffer）释放于生产者的 lastInputPhase 完成时刻；携带真数据的边（读型消费者）仍等整个 op done。依赖就绪与申报窗口均以释放点相位完成时刻为准，而非一律 op done；
+3. **申报不变式**：windowStart 不早于申报时刻；逐拍仲裁只在游标处 → 已结算历史不可变，无回滚、无失效传播；
+4. **精确快进**：k = min(各胜者剩余 span, 距下一事件)；胜者在窗口内恒定，一次授予 k 拍等价于逐拍；
+5. **fifo 与 bank 物理隔离**：fifo 结算在申报时刻，bank/总线仲裁在时间轴上——fifo 排队序永远是程序序；
+6. **死锁兜底**：无 pending 事件但仍有未完成 op → `report_fatal_error`（R3 应在编译期拒绝）。
 
 ### 6.7 两种构造
 

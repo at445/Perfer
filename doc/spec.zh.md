@@ -386,7 +386,21 @@ perf.target_def @systolic_npu_v1 #perf.target<
 
 仿真器重放编译器给出的顺序，不引入自己的动态调度。无 `perf.schedule` 标注时，同一 in_order 资源上的 op 按块内程序文本顺序重放（1.4 的默认规则）；有标注时按标注（R3 已保证其为偏序的线性扩张）。
 
-一个 op 就绪当且仅当：其全部 token 前驱已完成，且它位于所在资源队列的队首。就绪条件违反会导致 replay 死锁（见 R3）。
+一个 op 就绪当且仅当：其全部 token 前驱已*释放*它，且它位于所在资源队列的队首。就绪条件违反会导致 replay 死锁（见 R3）。
+
+token 释放是相位粒度而非 op 粒度的。消费者只*写*生产者读过的 buffer（纯 WAR 复用）时，生产者读完输入即释放，writeback/drain 尾巴不拖延复用；消费者为读型（可能消费生产者输出）时仍等生产者 op 完成。释放点由生产者的成本报价推导，无法证明提前释放的按 op 完成释放，保持保守。
+
+```text
+例：m0 = matmul a_buf ... writeback = true        // 相位: input → writeback
+    la = dma_load %A, a_buf [%m0]                 // 只写 a_buf（WAR）
+
+  时间线:  |-- m0.input --|------ m0.writeback ------|
+                        ↑ la 在此即可发射（a_buf 已读完）
+                                                       ↑ 而非等 m0 整体完成
+
+  对照：st = dma_store acc_c [%m0]                // 读 m0 的输出（RAW）
+        必须等 m0.writeback 完成——数据此刻才落到 acc。
+```
 
 ### 6.6 仲裁优先级
 

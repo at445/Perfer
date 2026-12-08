@@ -175,12 +175,21 @@ struct Phase {
 };
 
 /// The full quote: an ordered phase chain plus the isolated lower bound
-/// (all demands served with zero queueing). Derived reporting quantities
+/// (all demands served with zero queueing). `lastInputPhase` indexes the
+/// phase after which the op's SRAM inputs (and, for matmul, the resident
+/// array output) have been consumed — the earliest safe moment for a
+/// successor to overwrite the sources. Token predecessors that carry a
+/// pure WAR meaning (no true data flows along the edge) release at this
+/// phase rather than at op done, so a writeback/drain tail never
+/// over-serializes a buffer reuse. Derived reporting quantities
 /// (per-op duration = done - start, per-resource busy) are projected by the
 /// engine and report layers; they never steer the quote itself.
 struct Quote {
   llvm::SmallVector<Phase, 4> phases;
   int64_t isolatedLowerBound = 0;
+  /// Index of the last input-consuming phase; -1 when the quote is opaque
+  /// (conservative: WAR successors wait for the whole op).
+  int lastInputPhase = -1;
 
   /// Full rendering of the quote: every phase block in order, then a final
   /// `isolated_lower_bound=N` line. This is the canonical shape tests

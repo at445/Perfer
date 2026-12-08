@@ -380,7 +380,21 @@ Declaration invariant: a phase's `window_start` is never earlier than the declar
 
 The simulator replays the compiler's order and introduces no dynamic scheduling of its own. Without a `perf.schedule` annotation, ops on the same in_order resource replay in block program order (the default rule in 1.4); with an annotation, the annotation is used (R3 already guarantees it is a linear extension of the partial order).
 
-An op is ready exactly when all of its token predecessors have completed and it sits at the head of its resource queue. A violation of the readiness condition manifests as replay deadlock (see R3).
+An op is ready exactly when all of its token predecessors have *released* it and it sits at the head of its resource queue. A violation of the readiness condition manifests as replay deadlock (see R3).
+
+Token release is phase-granular, not op-granular. When the consumer only *writes* what the producer read (a pure WAR reuse), the edge releases as soon as the producer has consumed its inputs — the writeback/drain tail must not delay the reuse. When the consumer reads (it may consume the producer's output), the edge still releases only at op done. The release point is derived from the producer's cost-model quote; a quote that cannot prove an early release point releases at op done, keeping the single-token contract conservative.
+
+```text
+Example: m0 = matmul a_buf ... writeback = true   // phases: input -> writeback
+         la = dma_load %A, a_buf [%m0]            // writes a_buf (WAR)
+
+  timeline:  |-- m0.input --|------ m0.writeback ------|
+                            ^ la may issue here (a_buf fully read)
+                                                           ^ not after all of m0
+
+  contrast:  st = dma_store acc_c [%m0]           // reads m0's output (RAW)
+             must wait for m0.writeback — the data lands in acc only then.
+```
 
 ### 6.6 Arbitration Priority
 

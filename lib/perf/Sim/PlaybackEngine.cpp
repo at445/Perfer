@@ -230,6 +230,12 @@ void PlaybackEngine::buildInput(
   preds_ = std::move(preds);
   quotes_ = std::move(quotes);
 
+  numPhases_.reserve(quotes_.size());
+  for (const auto &q : quotes_)
+    numPhases_.push_back(static_cast<int>(q.phases.size()));
+
+  deriveReleasePhases();
+
   // Distinct placements in first-seen order; default per-resource queues are
   // the program order (the spec default), later overridden by the schedule.
   for (OpId id = 0; id < placement_.size(); ++id) {
@@ -238,6 +244,36 @@ void PlaybackEngine::buildInput(
       resources_.push_back(res);
     queues_[resourceName(res)].push_back(id);
     headPtr_[resourceName(res)] = 0;
+  }
+}
+
+void PlaybackEngine::deriveReleasePhases() {
+  releasePhase_.resize(preds_.size());
+  for (OpId id = 0; id < preds_.size(); ++id) {
+    auto &rel = releasePhase_[id];
+    rel.resize(preds_[id].size(), kUnknownRelease);
+    for (std::size_t i = 0; i < preds_[id].size(); ++i) {
+      const OpId p = preds_[id][i];
+      const Quote &pq = quotes_[p];
+      if (pq.lastInputPhase < 0)
+        continue; // opaque quote: keep the op-done release
+      const int last = static_cast<int>(pq.phases.size()) - 1;
+      if (pq.lastInputPhase >= last)
+        continue; // release point is the op's last phase anyway: op-done
+      // The token carries true data only when the consumer reads what the
+      // producer writes in its trailing (post-input) phases; a writeback/
+      // drain tail is exactly such a phase. A consumer that writes (e.g. a
+      // dma_load overwriting the producer's input buffers) cannot be the
+      // data destination — the edge exists only to order the buffer reuse
+      // (WAR), and it is released as soon as the producer's inputs are
+      // consumed. For a synthetic quote the producer's role is unknown, so
+      // the conservative signal is purely structural: a writeback tail
+      // present -> the edge may carry data -> op done.
+      const Quote &cq = quotes_[id];
+      const bool consumerWrites =
+          cq.lastInputPhase < 0; // no input-consumption point: writer-only
+      rel[i] = consumerWrites ? pq.lastInputPhase : kUnknownRelease;
+    }
   }
 }
 
@@ -263,6 +299,14 @@ int64_t PlaybackEngine::doneTime(OpId op) const {
   return it == doneTime_.end() ? 0 : it->second;
 }
 
+int64_t PlaybackEngine::phaseDoneTime(OpId op, int idx) const {
+  auto opIt = phaseDoneTime_.find(op);
+  if (opIt == phaseDoneTime_.end())
+    return 0;
+  auto it = opIt->second.find(idx);
+  return it == opIt->second.end() ? 0 : it->second;
+}
+
 FifoLedger *PlaybackEngine::fifoLedger(llvm::StringRef name) const {
   auto it = fifo_.find(name.str());
   return it == fifo_.end() ? nullptr : it->second.get();
@@ -278,15 +322,22 @@ PriorityLedger *PlaybackEngine::priorityLedger(llvm::StringRef name) const {
 //===----------------------------------------------------------------------===//
 
 void PlaybackEngine::declare(OpId op) {
-  // Pop the op from its resource's playback queue; deps are all done (the
-  // caller — pumpDeclarations — only declares ready queue heads).
+  // Pop the op from its resource's playback queue; deps are all released
+  // (the caller — pumpDeclarations — only declares ready queue heads).
   const ResourceId res = placement_[op];
   ++headPtr_[resourceName(res)];
 
-  // window lower bound = max over token predecessors' done times.
+  // window lower bound = max over each token predecessor's release time
+  // (its releasing phase's completion, or op done for data-carrying edges).
   int64_t t = 0;
-  for (OpId p : preds_[op])
-    t = std::max(t, doneTime_[p]);
+  for (std::size_t i = 0; i < preds_[op].size(); ++i) {
+    const OpId p = preds_[op][i];
+    const int rel = releasePhase_[op][i];
+    if (rel == kUnknownRelease)
+      t = std::max(t, doneTime_[p]);
+    else
+      t = std::max(t, phaseDoneTime(p, rel));
+  }
   declarePhase(op, 0, t);
 }
 
@@ -350,6 +401,8 @@ void PlaybackEngine::finishPhase(PhaseInstance *inst, int64_t t) {
   for (auto &[ledger, follow] : inst->follows)
     ledger->book(start, t - start, opName(op) + ":" + follow->tag);
 
+  phaseDoneTime_[op][inst->idx] = t;
+
   if (inst->idx == 0)
     startTime_[op] = start;
 
@@ -400,8 +453,13 @@ void PlaybackEngine::pumpDeclarations() {
         continue;
       const OpId head = qIt->second[hIt->second];
       bool ready = true;
-      for (OpId p : preds_[head]) {
-        if (!doneSet_.contains(p)) {
+      for (std::size_t i = 0; i < preds_[head].size(); ++i) {
+        const OpId p = preds_[head][i];
+        const int rel = releasePhase_[head][i];
+        const bool released = rel == kUnknownRelease
+                                  ? doneSet_.contains(p)
+                                  : phaseDoneTime(p, rel) > 0;
+        if (!released) {
           ready = false;
           break;
         }
