@@ -23,7 +23,7 @@ module {
     %c0 = perf.matmul %SA, %SB, %ACC [%la, %lb] {
       m = 16, n = 16, k = 32,
       accumulate = "fresh",
-      preload = "zeros",
+      
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,

@@ -25,7 +25,6 @@ module {
     %c0 = perf.matmul %SA, %SB, %ACC {
       m = 16, n = 16, k = 32,
       accumulate = "fresh",
-      preload = "zeros",
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
@@ -46,7 +45,6 @@ module {
     %c0 = perf.matmul %SA, %SB, %ACC, %ACC {
       m = 16, n = 16, k = 16,
       accumulate = "fresh",
-      preload = "bias",
       writeback = false,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
@@ -68,7 +66,6 @@ module {
     %c0 = perf.matmul %SA, %SB, %ACC {
       m = 16, n = 16, k = 16,
       accumulate = "continue",
-      preload = "zeros",
       writeback = false,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>,
@@ -127,7 +124,7 @@ TEST_F(CostModelMatmulTest, MatmulQuoteZeroPreloadWriteback) {
   EXPECT_EQ(est->str(), expected);
 }
 
-// preload = "bias" pours partial sums: reads the acc bank as "execute",
+// D-present (bias) preload pours partial sums: reads the acc bank as "execute",
 // one row-request per m row, and is the only C read in the dialect.
 TEST_F(CostModelMatmulTest, MatmulBiasPreloadReadsAcc) {
   Operation *op = firstOpOf(kMatmulBiasText);
@@ -269,7 +266,7 @@ TEST_F(CostModelMatmulTest, MatmulContinueWithAddrSetup) {
   EXPECT_EQ(est->str(), expected);
 }
 
-// preload = "bias" on a target with bias_pour > 0 widens the preload
+// D-present (bias) preload on a target with bias_pour > 0 widens the preload
 // nominal window by the pour cost on top of the acc bank read span,
 // without adding any new demand.
 TEST_F(CostModelMatmulTest, MatmulBiasPreloadWithPour) {

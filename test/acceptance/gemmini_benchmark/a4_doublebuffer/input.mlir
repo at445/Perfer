@@ -37,7 +37,7 @@ module {
     // Tile 0 matmul.
     %c0t = perf.matmul %a0, %b0, %c0 [%la0, %lb0] {
       m = 16, n = 16, k = 16,
-      accumulate = "fresh", preload = "zeros", writeback = true,
+      accumulate = "fresh", writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>, memref<512xi8, #perf.space<"spad", 32, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>, !perf.token, !perf.token) -> !perf.token
@@ -51,7 +51,7 @@ module {
     // Tile 1 matmul: array is serialized after matmul0 via %c0t.
     %c1t = perf.matmul %a1, %b1, %c1 [%la1, %lb1, %c0t] {
       m = 16, n = 16, k = 16,
-      accumulate = "fresh", preload = "zeros", writeback = true,
+      accumulate = "fresh", writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 64, 32>>, memref<512xi8, #perf.space<"spad", 96, 32>>,
          memref<256xi32, #perf.space<"acc", 16, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token

@@ -117,8 +117,8 @@ def Perf_ArrayAttr : Perf_AttrDef<"Array"> {
     // preload_zeros(GARBAGE_ADDR) before each compute_accumulated).
     // Zero on targets whose compute instruction carries its own address.
     "int64_t":$addr_setup_cycles,
-    // Extra pour cost for preload = "bias" fills. Reading D from the
-    // accumulator SRAM and pouring it into the PE registers crosses the
+    // Extra pour cost for D-present (bias) preloads. Reading D from SRAM
+    // and pouring it into the PE registers crosses the
     // array's fill channel; the zero-synthesis path does not. Charged
     // only on bias preloads, on top of the acc bank read span.
     "int64_t":$bias_pour_cycles

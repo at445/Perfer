@@ -355,8 +355,9 @@ SystolicOsCostModel::evalMatmul(MatmulOp op) const {
     prefill.demands.push_back(
         std::make_unique<BlockFollowDemand>(channel, "array"));
 
-    if (op.getPreload() == "bias") {
-      // Bias preload: read D operand from acc bank, then pour it into the
+    if (op.getD()) {
+      // Bias preload (D present): read D operand from its SRAM bank, then
+      // pour it into the
       // PE registers across the array's fill channel. The pour cost is a
       // structural parameter of the array (the zero-synthesis path does
       // not cross this channel), charged on top of the SRAM read span.

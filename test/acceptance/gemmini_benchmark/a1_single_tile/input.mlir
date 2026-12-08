@@ -40,7 +40,7 @@ module {
     %c0 = perf.matmul %spad_a0, %spad_b, %acc_c0 [%la, %lb] {
       m = 16, n = 16, k = 16,
       accumulate = "fresh",
-      preload = "zeros",
+      
       writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<256xi8, #perf.space<"spad", 0, 16>>,

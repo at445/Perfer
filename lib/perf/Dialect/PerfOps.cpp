@@ -109,16 +109,11 @@ LogicalResult MatmulOp::verify() {
   if (getAccumulate() != "fresh" && getAccumulate() != "continue")
     return emitOpError("expected accumulate to be 'fresh' or 'continue'");
 
-  // preload must be "zeros" or "bias"
-  if (getPreload() != "zeros" && getPreload() != "bias")
-    return emitOpError("expected preload to be 'zeros' or 'bias'");
-
-  // D operand is required when preload = "bias"
-  if (getPreload() == "bias" && !getD())
-    return emitOpError("expected d operand when preload = 'bias'");
-  // D operand must not be present when preload = "zeros"
-  if (getPreload() == "zeros" && getD())
-    return emitOpError("expected no d operand when preload = 'zeros'");
+  // The D operand decides the seed source (spec section 2.4):
+  // "continue" + D is illegal; "fresh" + D means seed = D (bias
+  // preload), "fresh" without D means seed = 0 (hardware-synthesized).
+  if (getAccumulate() == "continue" && getD())
+    return emitOpError("expected no d operand when accumulate = 'continue'");
 
   if (Value d = getD())
     if (failed(verifyPerfSpaceMemref(getOperation(), d.getType(), "d")))

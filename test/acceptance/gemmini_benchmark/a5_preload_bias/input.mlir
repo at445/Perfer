@@ -36,7 +36,7 @@ module {
     // Operand order is a, b, c, d (D trailing, per the fused op's ODS).
     %c0t = perf.matmul %a0, %b0, %c0, %d0 [%la, %lb, %ld] {
       m = 16, n = 16, k = 16,
-      accumulate = "fresh", preload = "bias", writeback = true,
+      accumulate = "fresh", writeback = true,
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>, memref<512xi8, #perf.space<"spad", 32, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>,
