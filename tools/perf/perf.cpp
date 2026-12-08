@@ -14,8 +14,12 @@
 #include "perf/Sim/Report.h"
 #include "perf/Sim/ScheduleView.h"
 #include "perf/Sim/TargetModel.h"
+#include "perf/Transforms/ExpandLoops.h"
 
+#include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/AsmState.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/MLIRContext.h"
@@ -65,6 +69,21 @@ static llvm::cl::opt<bool> dumpTarget(
     "dump-target",
     llvm::cl::desc("Project the config to the simulator-level target and "
                    "print it, then exit"),
+    llvm::cl::init(false));
+
+static llvm::cl::opt<bool> dumpExpanded(
+    "dump-expanded",
+    llvm::cl::desc("Expand statically-decidable control flow (scf.for / "
+                   "constant scf.if) into straight-line IR and print the "
+                   "result, then exit"),
+    llvm::cl::init(false));
+
+static llvm::cl::opt<bool> skipVerify(
+    "skip-verify",
+    llvm::cl::desc("Skip the R1/R3/R4/R6 verification rules. A temporary "
+                   "escape hatch for legitimate IR forms that hit a known "
+                   "verifier design defect (e.g. dynamic-offset subviews "
+                   "in ring buffers) while the defect is being addressed."),
     llvm::cl::init(false));
 
 //===----------------------------------------------------------------------===//
@@ -183,6 +202,9 @@ int main(int argc, char **argv) {
   DialectRegistry registry;
   registry.insert<perf::PerfDialect>();
   registry.insert<func::FuncDialect>();
+  registry.insert<arith::ArithDialect>();
+  registry.insert<scf::SCFDialect>();
+  registry.insert<memref::MemRefDialect>();
   MLIRContext context(registry);
   context.loadAllAvailableDialects();
 
@@ -236,25 +258,45 @@ int main(int argc, char **argv) {
   if (!mod)
     return 1;
 
+  // Expand statically-decidable control flow into straight-line IR before
+  // verification and replay. Irregular control flow is rejected here with
+  // an explicit diagnostic, never silently dropped.
+  if (failed(perf::expandScfLoops(*mod)))
+    return 1;
+
+  // --dump-expanded: print the expanded module and exit. This is the
+  // checkpoint for inspecting the ExpandLoops product without running
+  // verification or replay.
+  if (dumpExpanded) {
+    mod->print(llvm::outs());
+    llvm::outs() << "\n";
+    return 0;
+  }
+
   // R1 reachability: every op's memref operands must be reachable from its
   // placement resource, per the projected contract.
-  if (failed(perf::verifyReachability(*mod, target)))
-    return 1;
+  // R3 schedule legality, R4 write conflicts, R6 PE-state provenance.
+  // --skip-verify bypasses all four as a temporary escape hatch for
+  // legitimate IR forms hitting a known verifier design defect.
+  if (!skipVerify) {
+    if (failed(perf::verifyReachability(*mod, target)))
+      return 1;
 
-  // R3 schedule legality: per-resource total order must be a linear
-  // extension of the token partial order.
-  if (failed(perf::verifyScheduleLegality(*mod)))
-    return 1;
+    // R3 schedule legality: per-resource total order must be a linear
+    // extension of the token partial order.
+    if (failed(perf::verifyScheduleLegality(*mod)))
+      return 1;
 
-  // R4 write conflicts: conflicting accesses with at least one write must
-  // be ordered by the token partial order.
-  if (failed(perf::verifyWriteConflict(*mod)))
-    return 1;
+    // R4 write conflicts: conflicting accesses with at least one write must
+    // be ordered by the token partial order.
+    if (failed(perf::verifyWriteConflict(*mod)))
+      return 1;
 
-  // R6 array PE-state provenance: compute's PE state must trace back to
-  // array_init or an earlier compute along the token chain.
-  if (failed(perf::verifyArrayState(*mod)))
-    return 1;
+    // R6 array PE-state provenance: compute's PE state must trace back to
+    // array_init or an earlier compute along the token chain.
+    if (failed(perf::verifyArrayState(*mod)))
+      return 1;
+  }
 
   llvm::StringRef cfg = configFilename.empty()
                             ? llvm::StringRef(targetFilename)
