@@ -180,6 +180,12 @@ public:
   int64_t occupancy(llvm::StringRef resource) const;
   int64_t startTime(OpId op) const;
   int64_t doneTime(OpId op) const;
+  /// The completion time of phase `idx` of `op` (0 while not yet done).
+  /// Used by token release points that fire mid-op (WAR edges release the
+  /// predecessor as soon as its inputs are consumed, not at op done).
+  int64_t phaseDoneTime(OpId op, int idx) const;
+  /// Every op's phase counts, indexed by OpId (for tests / verification).
+  llvm::ArrayRef<int> numPhases() const { return numPhases_; }
 
   FifoLedger *fifoLedger(llvm::StringRef name) const;
   PriorityLedger *priorityLedger(llvm::StringRef name) const;
@@ -205,6 +211,18 @@ private:
                   llvm::SmallVector<llvm::SmallVector<OpId>, 8> preds,
                   llvm::SmallVector<Quote, 8> quotes);
 
+  /// Token release points (core spec 6.5): for each token predecessor of
+  /// each op, the phase of the predecessor whose completion releases the
+  /// edge. Raw / data-carrying edges release at the producer's last phase
+  /// (op done); pure WAR edges — no true data flows along the token —
+  /// release at the producer's lastInputPhase (its SRAM inputs and resident
+  /// array state are consumed by then; a writeback/drain tail must not
+  /// delay a buffer overwrite). releasePhase_[op] is parallel to preds_[op];
+  /// kUnknownRelease marks an unanalyzable (opaque) producer, which falls
+  /// back to op-done.
+  void deriveReleasePhases();
+  static constexpr int kUnknownRelease = -1;
+
   llvm::SmallVector<std::pair<PriorityLedger *, CycleRequest *>, 8>
   currentWinners() const;
   void awaitNextEvent();
@@ -214,10 +232,13 @@ private:
   // Per-op input, indexed by OpId.
   llvm::SmallVector<ResourceId, 8> placement_;
   llvm::SmallVector<llvm::SmallVector<OpId>, 8> preds_;
+  llvm::SmallVector<llvm::SmallVector<int>, 8> releasePhase_;
+  llvm::SmallVector<int, 8> numPhases_;
   llvm::SmallVector<Quote, 8> quotes_;
 
   // Done tracking (the engine's own DependencyGraph state).
   llvm::DenseMap<OpId, int64_t> doneTime_;
+  llvm::DenseMap<OpId, llvm::DenseMap<int, int64_t>> phaseDoneTime_;
   llvm::DenseSet<OpId> doneSet_;
 
   // Distinct placement resources and their per-resource playback queues.

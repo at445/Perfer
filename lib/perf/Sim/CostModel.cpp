@@ -308,6 +308,13 @@ DmaCostModel::evaluate(OpInstance op) const {
     transfer.demands.push_back(std::move(d));
   est.phases.push_back(std::move(transfer));
 
+  // WAR release point: a dma_load only writes its destination (no input
+  // buffer), so keep it opaque; a dma_store has fully read its source SRAM
+  // once the transfer phase completes — the store may still be in flight
+  // on the bus, but the source buffer can be overwritten.
+  if (!isLoad)
+    est.lastInputPhase = static_cast<int>(est.phases.size()) - 1;
+
   est.isolatedLowerBound =
       dma->fixedLatencyCycles + transfer.nominalWindow;
   return est;
@@ -445,6 +452,11 @@ SystolicOsCostModel::evalMatmul(MatmulOp op) const {
       array->inputSkew ? m + k - 1 : std::max(m, k);
   input.nominalWindow =
       std::max(skewWindow, std::max(boundA, boundB));
+  // WAR release point: once the input stream completes, the A/B SRAM
+  // buffers have been fully read and the resident array output (if any)
+  // consumed — a successor may overwrite all of them. A trailing
+  // writeback (drain) phase must not delay that reuse.
+  est.lastInputPhase = static_cast<int>(est.phases.size());
   est.phases.push_back(std::move(input));
 
   // Phase 3: writeback (only when writeback = true)

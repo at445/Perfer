@@ -34,6 +34,7 @@ add_perf_unittest(ReplayPhaseChaining 8_phase_chaining/PhaseChainingTest.cpp)
 add_perf_unittest(ReplayTimeline 9_timeline/TimelineTest.cpp)
 add_perf_unittest(ReplayArbitrationOrder 10_arbitration_order/ArbitrationOrderTest.cpp)
 add_perf_unittest(ReplayDmaOutstanding 11_dma_outstanding/DmaOutstandingTest.cpp)
+add_perf_unittest(ReplayWarRelease 12_war_release/WarReleaseTest.cpp)
 
 # End-to-end needs the MLIR front-end and the shared test helpers.
 add_perf_unittest(ReplayEndToEnd 7_end_to_end/EndToEndTest.cpp)
@@ -55,7 +56,7 @@ foreach(t
     ReplayFifoQueue ReplayPreemption ReplayDeclaration ReplayActualStart
     ReplayOccupancy ReplayArrayInit ReplayDeadlock ReplayEndToEnd
     ReplayPhaseChaining ReplayTimeline ReplayArbitrationOrder
-    ReplayDmaOutstanding)
+    ReplayDmaOutstanding ReplayWarRelease)
   target_link_libraries(${t} PRIVATE MLIRPerfSim)
   target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 endforeach()
