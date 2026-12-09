@@ -73,11 +73,12 @@ TEST_F(EndToEndTest, ConcurrentDmaIssueNoQueueWait) {
 
 TEST_F(EndToEndTest, ResourceOccupancy) {
   SimReport r = run();
-  // dma_read held la's issue (20) + lb's issue (20); dram_bus held la (32)
-  // + lb (32) + st (64); array held c0's preload BlockFollow (4) +
-  // input BlockFollow (47) = 51.
+  // dma_read held la's issue (20) + lb's issue (20); dram_read_bus held la
+  // (32) + lb (32), dram_write_bus held st (64); array held c0's preload
+  // BlockFollow (4) + input BlockFollow (47) = 51.
   EXPECT_EQ(r.occupancy.lookup("dma_read#0"), 40);
-  EXPECT_EQ(r.occupancy.lookup("dram_bus#0"), 128);
+  EXPECT_EQ(r.occupancy.lookup("dram_read_bus#0"), 64);
+  EXPECT_EQ(r.occupancy.lookup("dram_write_bus#0"), 64);
   EXPECT_EQ(r.occupancy.lookup("array#0"), 51);
 }
 

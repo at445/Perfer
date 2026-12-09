@@ -48,6 +48,7 @@ module attributes {perf.target = #perf.target<
     >
   ],
   links = [
-    #perf.link<kind = "dram_bus", count = 1, bytes_per_cycle = 16>
+    #perf.link<kind = "dram_read_bus", count = 1, bytes_per_cycle = 16>,
+    #perf.link<kind = "dram_write_bus", count = 1, bytes_per_cycle = 16>
   ]
 >} {}
