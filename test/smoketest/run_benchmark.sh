@@ -7,7 +7,7 @@
 # this is a read-only rollup — it never edits them.
 #
 # Usage:
-#   test/acceptance/gemmini_benchmark/run_benchmark.sh [perf-binary]
+#   test/smoketest/run_benchmark.sh [perf-binary]
 # Env:
 #   PERF       path to the perf binary (default: ./build/tools/perf/perf)
 #   BENCH_OUT  output markdown file (default: stdout)
@@ -16,7 +16,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO="$(cd "$ROOT/../../.." && pwd)"          # repo root
+REPO="$(cd "$ROOT/../.." && pwd)"             # repo root
 PERF="${PERF:-$REPO/build/tools/perf/perf}"
 REPS="${REPS:-50}"
 TARGET="$ROOT/target.mlir"

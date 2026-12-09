@@ -1,15 +1,14 @@
 # ---------------------------------------------------------------------------
-# Gemmini calibration anchors (Simple ops level) + aggregated benchmark.
+# Gemmini smoke tests: each fixture parses and replays a hand-unrolled Perf IR
+# against the shared Gemmini target. These assert only "OK:" (parse + replay);
+# cycle-level golden alignment is tracked by run_benchmark.sh, not here.
 #
-# All cases share one hardware target (a1_single_tile/target.mlir) and replay
-# a hand-unrolled Perf IR against an RTL golden record committed per case.
-# run_benchmark.sh aggregates them into BENCHMARK.md (not a ctest).
-#
-#   a1_single_tile/     single-tile calibration anchor (+ shared HW target)
-#   a2_kchain/          K-accumulation chain
-#   a3_multitile/       multi-tile bank pressure
-#   a4_doublebuffer/    double-buffered overlap
-#   a5_preload_bias/    preload-with-bias (blocked by an R6 gap; negative test)
+#   a1_single_tile/     single tile 16x16x32
+#   a2_kchain/          K-chain 16x16x64
+#   a3_multitile/       4 tiles 32x32x16
+#   a4_doublebuffer/    2-tile double buffer
+#   a5_preload_bias/    preload + bias
+#   a6_matmul_512/      512x512x512 double-buffered (no golden yet)
 # ---------------------------------------------------------------------------
 
 set(GEMMINI_TARGET ${CMAKE_CURRENT_SOURCE_DIR}/target.mlir)
@@ -79,4 +78,16 @@ add_test(
                --target=${GEMMINI_TARGET}
 )
 set_tests_properties(fixture_gemmini_a5_preload_bias PROPERTIES
+  PASS_REGULAR_EXPRESSION "OK:")
+
+# --- a6_matmul_512: 512x512x512 double-buffered anchor (smoke only) --------
+# No RTL golden yet (probe pending). Replays via ExpandLoops with --skip-verify
+# (the dynamic-offset ring subview trips the R4/R5/R6 verifiers; known defect).
+add_test(
+  NAME fixture_gemmini_a6_matmul_512
+  COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/a6_matmul_512/input.mlir
+               --target=${GEMMINI_TARGET}
+               --skip-verify
+)
+set_tests_properties(fixture_gemmini_a6_matmul_512 PROPERTIES
   PASS_REGULAR_EXPRESSION "OK:")

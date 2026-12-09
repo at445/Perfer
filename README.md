@@ -40,7 +40,7 @@ Perfer replays and never schedules. instruction order, resource assignment, and 
 | **Perfer**                    | discrete-event                      | compiler-emitted Perf dialect IR + config | evaluates real compiler artifacts on a given hardware target |
 
 - Compared with analytical simulators, Perfer consumes the compiler's actual output rather than an abstract mapping, so it can show exactly where bubbles appear, why stalls happen, and which path is critical. 
-- Compared with RTL simulation, Perfer does no real computation and only replays timelines, so it is much faster: on the Gemmini calibration workloads Perfer replays in **~4 ms** what Verilator takes ~100 s to simulate. See the [benchmark](test/acceptance/gemmini_benchmark/BENCHMARK.md).
+- Compared with RTL simulation, Perfer does no real computation and only replays timelines, so it is much faster: on the Gemmini calibration workloads Perfer replays in **~4 ms** what Verilator takes ~100 s to simulate. See the [benchmark](test/smoketest/BENCHMARK.md).
 
 ## Use cases
 
@@ -117,7 +117,7 @@ A design point alone is enough to simulate; the result is the raw structural tim
 
 ## Accuracy targets and calibration
 
-Gemmini is currently the only planned calibration target, with its RTL simulation (Verilator / VCS / FireSim) as ground truth. Results for other configurations are unverified and for reference only. Find more on [benchmark](test/acceptance/gemmini_benchmark/BENCHMARK.md).
+Gemmini is currently the only planned calibration target, with its RTL simulation (Verilator / VCS / FireSim) as ground truth. Results for other configurations are unverified and for reference only. Find more on [benchmark](test/smoketest/BENCHMARK.md).
 
 
 | Level       | Scope                                                        | Error target                                                 | Statistics      | Status      |

@@ -19,7 +19,7 @@
 add_test(
   NAME fixture_scf_expand_kchain_loop
   COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/kchain_loop.mlir
-               --target=${CMAKE_CURRENT_SOURCE_DIR}/../gemmini_benchmark/target.mlir
+               --target=${CMAKE_CURRENT_SOURCE_DIR}/../../smoketest/target.mlir
 )
 set_tests_properties(fixture_scf_expand_kchain_loop PROPERTIES
   PASS_REGULAR_EXPRESSION "OK:")
@@ -34,7 +34,7 @@ set_tests_properties(fixture_scf_expand_kchain_loop PROPERTIES
 add_test(
   NAME fixture_scf_expand_double_buffer
   COMMAND perf --input=${CMAKE_CURRENT_SOURCE_DIR}/double_buffer.mlir
-               --target=${CMAKE_CURRENT_SOURCE_DIR}/../gemmini_benchmark/target.mlir
+               --target=${CMAKE_CURRENT_SOURCE_DIR}/../../smoketest/target.mlir
                --skip-verify
 )
 set_tests_properties(fixture_scf_expand_double_buffer PROPERTIES

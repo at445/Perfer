@@ -20,3 +20,4 @@ endfunction()
 
 add_subdirectory(unit)
 add_subdirectory(acceptance)
+add_subdirectory(smoketest)

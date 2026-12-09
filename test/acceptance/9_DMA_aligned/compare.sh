@@ -7,7 +7,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$ROOT/../../.." && pwd)"
 PERF="${PERF:-$REPO/build/tools/perf/perf}"
-TARGET="$ROOT/../gemmini_benchmark/target.mlir"
+TARGET="$ROOT/../../smoketest/target.mlir"
 
 [ -x "$PERF" ] || { echo "ERROR: perf binary not found: $PERF" >&2; exit 2; }
 

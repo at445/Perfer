@@ -18,8 +18,8 @@ Ground truth: chipyard 1.15.0 / GemminiRocketConfig / Verilator 5.020 / firtool-
 regenerate with:
 
 ```bash
-BENCH_OUT=test/acceptance/gemmini_benchmark/BENCHMARK.md \
-  bash test/acceptance/gemmini_benchmark/run_benchmark.sh
+BENCH_OUT=test/smoketest/BENCHMARK.md \
+  bash test/smoketest/run_benchmark.sh
 ```
 
 ## The anchors
