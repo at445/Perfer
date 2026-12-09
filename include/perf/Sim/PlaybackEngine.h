@@ -36,6 +36,7 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringSet.h"
 
 #include <cstdint>
 #include <memory>
@@ -251,6 +252,14 @@ private:
 
   Losses losses_;
   int64_t now_ = 0;
+  // TLB amortization (page-granular): the DMA front-end is a shared TLB
+  // (L0 filter + 4-entry PLRU), so a 4 KiB page misses once on first touch
+  // and then hits. The stateless CostModel emits a `tlb` phase per DMA op;
+  // the stateful engine dedups here on phase.tlbKey (the touched DRAM page):
+  // a key's first occurrence pays the full miss and marks the page warm,
+  // later hits are skipped (nominal=0, no host-channel occupancy). An empty
+  // key (hand-built test phases) degrades to a single global warm bit.
+  llvm::StringSet<> tlbWarmKeys_;
   std::size_t doneCount_ = 0;
   llvm::DenseMap<OpId, int64_t> startTime_;
 

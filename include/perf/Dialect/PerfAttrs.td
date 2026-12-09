@@ -175,7 +175,9 @@ def Perf_CalibrationAttr : Perf_AttrDef<"Calibration"> {
   let mnemonic = "calibration";
   let parameters = (ins
     "int64_t":$host_issue_cycles,
-    "int64_t":$tlb_expectation_cycles
+    "int64_t":$tlb_miss_cycles,
+    "int64_t":$page_size,
+    "int64_t":$tlb_entries
   );
   let assemblyFormat = "`<` struct(params) `>`";
 }

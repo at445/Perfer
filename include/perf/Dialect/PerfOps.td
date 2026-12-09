@@ -170,6 +170,9 @@ def Perf_DmaLoadOp : Perf_MemEffectOp<"dma_load"> {
     Variadic<Perf_TokenOperand>:$deps,
     I64Attr:$bytes,
     Perf_ResRefAttr:$resource,
+    OptionalAttr<I64Attr>:$page,
+    OptionalAttr<I64Attr>:$base_addr,
+    OptionalAttr<I64Attr>:$stride,
     OptionalAttr<StrAttr>:$sched_name
   );
   let results = (outs Perf_TokenType:$token);
@@ -188,6 +191,9 @@ def Perf_DmaStoreOp : Perf_MemEffectOp<"dma_store"> {
     Variadic<Perf_TokenOperand>:$deps,
     I64Attr:$bytes,
     Perf_ResRefAttr:$resource,
+    OptionalAttr<I64Attr>:$page,
+    OptionalAttr<I64Attr>:$base_addr,
+    OptionalAttr<I64Attr>:$stride,
     OptionalAttr<StrAttr>:$sched_name
   );
   let results = (outs Perf_TokenType:$token);

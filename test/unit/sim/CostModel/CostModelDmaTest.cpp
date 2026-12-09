@@ -2,7 +2,7 @@
 //
 // Covers the DMA quote shape and nominal numbers on the flat target
 // (spad: 4 banks x 16 B rows, low interleave; dma fixed_latency 20,
-// burst 64 B; dram_bus 16 B/cycle). The base fixture keeps calibration
+// burst 64 B; dram_read/write bus 16 B/cycle). The base fixture keeps calibration
 // zero; host_issue/tlb overrides are exercised through
 // buildTargetWithCalib.
 
@@ -62,7 +62,7 @@ TEST_F(CostModelDmaTest, DmaLoadQuote) {
   // 512 B into the buffer #perf.space<"spad", 0, 32> (32 rows); the bus
   // side and the bank side are costed independently and the slower wins.
   //
-  // Bus side (link: #perf.link<dram_bus, bytes_per_cycle = 16>,
+  // Bus side (link: #perf.link<dram_read_bus, bytes_per_cycle = 16>,
   //           burst: #perf.dma<bytes_per_burst = 64>):
   //   step 1  n_bursts         = ceil(bytes / bytes_per_burst)
   //                            = ceil(512 / 64)          = 8
@@ -85,7 +85,7 @@ TEST_F(CostModelDmaTest, DmaLoadQuote) {
       "  phase issue nominal=20\n"
       "    block_queue dma_read#0 read span=20 tag=issue\n"
       "  phase transfer nominal=32\n"
-      "    cycle dram_bus#0 read span=32 tag=bus role=dma_load\n"
+      "    cycle dram_read_bus#0 read span=32 tag=bus role=dma_load\n"
       "    cycle spad_bank#0.wr write span=8 tag=bank role=dma_load\n"
       "    cycle spad_bank#1.wr write span=8 tag=bank role=dma_load\n"
       "    cycle spad_bank#2.wr write span=8 tag=bank role=dma_load\n"
@@ -116,7 +116,7 @@ TEST_F(CostModelDmaTest, DmaStoreQuote) {
       "  phase issue nominal=20\n"
       "    block_queue dma_write#0 read span=20 tag=issue\n"
       "  phase transfer nominal=64\n"
-      "    cycle dram_bus#0 write span=64 tag=bus role=dma_store\n"
+      "    cycle dram_write_bus#0 write span=64 tag=bus role=dma_store\n"
       "    cycle acc_bank#0.rd read span=4 tag=bank role=dma_store\n"
       "    cycle acc_bank#1.rd read span=4 tag=bank role=dma_store\n"
       "    cycle acc_bank#2.rd read span=4 tag=bank role=dma_store\n"
@@ -153,7 +153,7 @@ module {
       "  phase issue nominal=20\n"
       "    block_queue dma_read#0 read span=20 tag=issue\n"
       "  phase transfer nominal=64\n"
-      "    cycle dram_bus#0 read span=64 tag=bus role=dma_load\n"
+      "    cycle dram_read_bus#0 read span=64 tag=bus role=dma_load\n"
       "    cycle spad_bank#0.wr write span=16 tag=bank role=dma_load\n"
       "    cycle spad_bank#1.wr write span=16 tag=bank role=dma_load\n"
       "    cycle spad_bank#2.wr write span=16 tag=bank role=dma_load\n"
@@ -194,7 +194,7 @@ module {
       "  phase issue nominal=20\n"
       "    block_queue dma_read#0 read span=20 tag=issue\n"
       "  phase transfer nominal=8\n"
-      "    cycle dram_bus#0 read span=8 tag=bus role=dma_load\n"
+      "    cycle dram_read_bus#0 read span=8 tag=bus role=dma_load\n"
       "    cycle spad_bank#0.wr write span=2 tag=bank role=dma_load\n"
       "    cycle spad_bank#1.wr write span=1 tag=bank role=dma_load\n"
       "    cycle spad_bank#2.wr write span=1 tag=bank role=dma_load\n"
@@ -224,7 +224,7 @@ TEST_F(CostModelDmaTest, DmaQuoteWithTlbExpectation) {
       "  phase issue nominal=20\n"
       "    block_queue dma_read#0 read span=20 tag=issue\n"
       "  phase transfer nominal=32\n"
-      "    cycle dram_bus#0 read span=32 tag=bus role=dma_load\n"
+      "    cycle dram_read_bus#0 read span=32 tag=bus role=dma_load\n"
       "    cycle spad_bank#0.wr write span=8 tag=bank role=dma_load\n"
       "    cycle spad_bank#1.wr write span=8 tag=bank role=dma_load\n"
       "    cycle spad_bank#2.wr write span=8 tag=bank role=dma_load\n"
@@ -254,7 +254,7 @@ TEST_F(CostModelDmaTest, DmaQuoteWithHostIssue) {
       "  phase issue nominal=20\n"
       "    block_queue dma_read#0 read span=20 tag=issue\n"
       "  phase transfer nominal=32\n"
-      "    cycle dram_bus#0 read span=32 tag=bus role=dma_load\n"
+      "    cycle dram_read_bus#0 read span=32 tag=bus role=dma_load\n"
       "    cycle spad_bank#0.wr write span=8 tag=bank role=dma_load\n"
       "    cycle spad_bank#1.wr write span=8 tag=bank role=dma_load\n"
       "    cycle spad_bank#2.wr write span=8 tag=bank role=dma_load\n"
@@ -286,7 +286,7 @@ TEST_F(CostModelDmaTest, DmaQuoteWithHostAndTlb) {
       "  phase issue nominal=20\n"
       "    block_queue dma_read#0 read span=20 tag=issue\n"
       "  phase transfer nominal=32\n"
-      "    cycle dram_bus#0 read span=32 tag=bus role=dma_load\n"
+      "    cycle dram_read_bus#0 read span=32 tag=bus role=dma_load\n"
       "    cycle spad_bank#0.wr write span=8 tag=bank role=dma_load\n"
       "    cycle spad_bank#1.wr write span=8 tag=bank role=dma_load\n"
       "    cycle spad_bank#2.wr write span=8 tag=bank role=dma_load\n"

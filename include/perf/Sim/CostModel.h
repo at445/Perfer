@@ -166,6 +166,12 @@ struct Phase {
   std::string name; // "issue" | "transfer" | "init" | "input" | "writeback" | "tail"
   int64_t nominalWindow = 0;
   llvm::SmallVector<std::unique_ptr<Demand>, 4> demands;
+  /// TLB-amortization key: the DRAM 4 KiB page this op touches ("page:N"),
+  /// or the DRAM memref's stable SSA identity as a fallback when `page` is
+  /// unset. Empty = not deduplicated (hand-built PlaybackSpec tlb phases
+  /// degrade to a single global warm bit). Only DmaCostModel's "tlb" phase
+  /// sets it; the engine dedups warm on this key.
+  std::string tlbKey;
 
   /// Multi-line rendering: a `phase` header line with name and nominal
   /// window, then each demand indented on its own line. Stable order (the

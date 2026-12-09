@@ -211,21 +211,33 @@ DmaCostModel::evaluate(OpInstance op) const {
   const Direction busDir = isLoad ? Direction::Read : Direction::Write;
   const Direction bankDir = isLoad ? Direction::Write : Direction::Read;
 
-  // Bus side (dram_bus CycleDemand): the DRAM interface supplies data in
-  // units of `bytes_per_burst`, never byte-exact — a 65 B load costs 2 full
-  // bursts. Each burst occupies the bus for bytes_per_burst /
-  // bytes_per_cycle cycles, so the bus span is:
+  // Read and write DMA travel on independent DRAM channels: Gemmini's
+  // StreamReader (read) and StreamWriter (write) are separate TileLink
+  // masters, so same-direction transfers serialize on their own engine
+  // (the dma_read#0 / dma_write#0 BlockQueue) while opposite-direction
+  // transfers run in parallel. Each direction therefore books its own bus
+  // link (dram_read_bus / dram_write_bus), not a shared dram_bus.
+  const llvm::StringRef busKind =
+      isLoad ? "dram_read_bus" : "dram_write_bus";
+  const auto busLink = target_.findLink(busKind, 0);
+  if (!busLink)
+    return std::nullopt;
+  const int64_t busBytesPerCycle = busLink->bytesPerCycle;
+
+  // Bus side (CycleDemand): the DRAM interface supplies data in units of
+  // `bytes_per_burst`, never byte-exact — a 65 B load costs 2 full bursts.
+  // Each burst occupies the bus for bytes_per_burst / bytes_per_cycle
+  // cycles, so the bus span is:
   //
   //   bursts = ceil(bytes / bytes_per_burst)                    (65 / 64 -> 2)
   //   span   = bursts * (bytes_per_burst / bytes_per_cycle) (2 x 4 = 8)
   //
   // This is the DRAM protocol's alignment constraint, not a bandwidth
   // artifact: byte-exact accounting (ceil(65/16) = 5) would under-count
-  // the padding the final partial burst forces onto the wire. Concurrent
-  // transfers split bandwidth cycle by cycle.
+  // the padding the final partial burst forces onto the wire.
   const int64_t busCycles =
       llvm::divideCeil(bytes, dma->bytesPerBurst) *
-      dma->transferCycles(dma->bytesPerBurst, target_.dramBytesPerCycle());
+      dma->transferCycles(dma->bytesPerBurst, busBytesPerCycle);
 
   // Bank side (per-bank CycleDemands): models port arbitration on the
   // on-chip SRAM. The bank port serves one port_width_bytes request per
@@ -273,16 +285,42 @@ DmaCostModel::evaluate(OpInstance op) const {
     est.phases.push_back(std::move(host));
   }
 
-  // TLB translation: every DMA op pays an expected address-translation
-  // cost before issue. Charged as a windowed phase occupying the host
-  // channel (physical TLB sits on the Rocket->RoCC front-end): it delays
-  // the DMA's completion, which propagates through the token chain.
-  if (calib.getTlbExpectationCycles() > 0) {
+  // TLB translation: every DMA op pays an expected address-translation cost
+  // before issue. Expected misses = max(1, ceil(bytes/page_size) - tlb_entries);
+  // the floor of 1 is the compulsory first-touch miss on a cold translation.
+  // A single Gemmini mvin/mvout is at most 256 B < page_size, so it spans
+  // exactly one page and misses once on first access. Charged as a windowed
+  // phase on the host channel (physical TLB sits on the Rocket->RoCC
+  // front-end): it delays the DMA's completion through the token chain.
+  if (calib.getTlbMissCycles() > 0) {
+    const int64_t pageSize = std::max<int64_t>(1, calib.getPageSize());
+    const int64_t expectedMisses = std::max<int64_t>(
+        1, llvm::divideCeil(bytes, pageSize) - calib.getTlbEntries());
+    const int64_t tlbCost = calib.getTlbMissCycles() * expectedMisses;
     Phase tlb;
     tlb.name = "tlb";
-    tlb.nominalWindow = calib.getTlbExpectationCycles();
+    tlb.nominalWindow = tlbCost;
     tlb.demands.push_back(std::make_unique<HostIssueDemand>(
-        "host#0", calib.getTlbExpectationCycles()));
+        "host#0", tlbCost));
+    // TLB amortization key: the DRAM 4 KiB page this op touches. The shared
+    // L0 filter + 4-entry TLB makes a page hit after its first touch, so the
+    // engine dedups on this key. Precedence: an explicit `page` wins; else
+    // `base_addr` (the DRAM virtual address) derives page = addr / page_size;
+    // else fall back to the DRAM memref's identity. The fallback must be O(1):
+    // printAsOperand constructs an AsmState per call (a full-module walk),
+    // which is quadratic over the quote cache — use the value's opaque pointer
+    // instead. See PlaybackEngine.h.
+    std::string tlbKey;
+    if (auto pageAttr = op->getAttrOfType<IntegerAttr>("page")) {
+      tlbKey = "page:" + std::to_string(pageAttr.getInt());
+    } else if (auto baseAttr = op->getAttrOfType<IntegerAttr>("base_addr")) {
+      tlbKey = "page:" + std::to_string(baseAttr.getInt() / pageSize);
+    } else {
+      const Value dram = isLoad ? op->getOperand(0) : op->getOperand(1);
+      tlbKey = "val:" + std::to_string(
+          reinterpret_cast<uintptr_t>(dram.getAsOpaquePointer()));
+    }
+    tlb.tlbKey = std::move(tlbKey);
     est.phases.push_back(std::move(tlb));
   }
 
@@ -296,14 +334,14 @@ DmaCostModel::evaluate(OpInstance op) const {
   Phase transfer;
   transfer.name = "transfer";
   transfer.nominalWindow = std::max(busCycles, bankBound);
-  // The bus is a shared, serial channel: it serves at most
-  // bytes_per_cycle per cycle, so concurrent transfers contend for it
-  // cycle by cycle, just like the bank ports. Quote it as a CycleDemand so
-  // the engine's priority arbiter splits bandwidth among overlapping
-  // transfers rather than letting each assume full rate (the causal error
-  // a non-exclusive demand would allow).
+  // The bus serves at most bytes_per_cycle per cycle, so same-direction
+  // transfers contend for it cycle by cycle (they already serialize on
+  // their shared engine, but the bus still models the per-direction
+  // bandwidth ceiling). Quote it as a CycleDemand on the direction's own
+  // link; opposite-direction transfers book different links and do not
+  // contend here.
   transfer.demands.push_back(std::make_unique<CycleDemand>(
-      "dram_bus#0", busDir, "bus", busCycles, role));
+      (busKind.str() + "#0"), busDir, "bus", busCycles, role));
   for (auto &d : bankSide)
     transfer.demands.push_back(std::move(d));
   est.phases.push_back(std::move(transfer));

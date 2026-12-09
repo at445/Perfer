@@ -4,6 +4,7 @@
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
+#include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/IRMapping.h"
 #include "mlir/IR/PatternMatch.h"
 
@@ -79,7 +80,22 @@ LogicalResult expandForOp(scf::ForOp forOp) {
     for (Operation &op : body->getOperations()) {
       if (isa<scf::YieldOp>(op))
         continue;
-      builder.clone(op, mapping);
+      Operation *cloned = builder.clone(op, mapping);
+      // Materialize the per-iteration DRAM address for dma ops that carry
+      // base_addr + stride: addr = base_addr + idx * stride, where idx is the
+      // induction variable's value this iteration. This lets a constant-bound
+      // loop compute each iteration's page number for TLB amortization (the
+      // stateless CostModel then derives page = addr / page_size) instead of
+      // every iteration sharing one static address. Only the directly-cloned
+      // dma ops are materialized; a dma nested in a deeper loop is handled
+      // when that inner loop is expanded.
+      if (auto base = cloned->getAttrOfType<IntegerAttr>("base_addr")) {
+        if (auto stride = cloned->getAttrOfType<IntegerAttr>("stride")) {
+          const int64_t idx = *lb + i * *step;
+          cloned->setAttr("base_addr", builder.getI64IntegerAttr(
+                                          base.getInt() + idx * stride.getInt()));
+        }
+      }
     }
     // The clone's yield operands become the next iteration's iter_arg
     // sources. Map them through the same IRMapping so intra-iteration

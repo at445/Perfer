@@ -73,7 +73,9 @@ protected:
         mlir::ArrayAttr::get(&context, newExecutors),
         targetAttr.getLinks());
 
-    auto calib = perf::CalibrationAttr::get(&context, hostIssue, tlb);
+    auto calib = perf::CalibrationAttr::get(&context, hostIssue, tlb,
+                                            /*page_size=*/4096,
+                                            /*tlb_entries=*/4);
     auto prior = perf::PriorAttr::get(&context, targetAttr.getVersion(),
                                       "test_prior_override", calib);
     auto model = perf::TargetModel::build(newTarget, prior);

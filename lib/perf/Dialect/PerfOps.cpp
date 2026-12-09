@@ -78,8 +78,35 @@ static LogicalResult verifyDmaBytes(Operation *op, int64_t bytes) {
   return success();
 }
 
+static LogicalResult verifyDmaPage(Operation *op) {
+  // `page` is the optional DRAM 4 KiB page index this DMA touches, used only
+  // for TLB amortization; when present it must be non-negative.
+  if (auto page = op->getAttrOfType<IntegerAttr>("page"))
+    if (page.getInt() < 0)
+      return op->emitOpError("expected page >= 0");
+  return success();
+}
+
+static LogicalResult verifyDmaAddr(Operation *op) {
+  // `base_addr` is the DRAM virtual address (bytes) this DMA touches and
+  // `stride` is the per-iteration address step the scf.for expansion applies.
+  // Both feed page-granular TLB amortization; when present they must be
+  // non-negative.
+  if (auto base = op->getAttrOfType<IntegerAttr>("base_addr"))
+    if (base.getInt() < 0)
+      return op->emitOpError("expected base_addr >= 0");
+  if (auto stride = op->getAttrOfType<IntegerAttr>("stride"))
+    if (stride.getInt() < 0)
+      return op->emitOpError("expected stride >= 0");
+  return success();
+}
+
 LogicalResult DmaLoadOp::verify() {
   if (failed(verifyDmaBytes(getOperation(), getBytes())))
+    return failure();
+  if (failed(verifyDmaPage(getOperation())))
+    return failure();
+  if (failed(verifyDmaAddr(getOperation())))
     return failure();
   // dst is the on-chip buffer
   return verifyPerfSpaceMemref(getOperation(), getDst().getType(), "dst");
@@ -87,6 +114,10 @@ LogicalResult DmaLoadOp::verify() {
 
 LogicalResult DmaStoreOp::verify() {
   if (failed(verifyDmaBytes(getOperation(), getBytes())))
+    return failure();
+  if (failed(verifyDmaPage(getOperation())))
+    return failure();
+  if (failed(verifyDmaAddr(getOperation())))
     return failure();
   // src is the on-chip buffer
   return verifyPerfSpaceMemref(getOperation(), getSrc().getType(), "src");

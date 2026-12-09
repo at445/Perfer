@@ -161,7 +161,7 @@ PlaybackEngine::PlaybackEngine(const TargetModel &target,
   // instruction. Only materialized when a calibration correction needs it,
   // so a target without host-side corrections behaves exactly as before.
   const auto calib = target.getPriorAttr().getCalibration();
-  if (calib.getHostIssueCycles() > 0 || calib.getTlbExpectationCycles() > 0)
+  if (calib.getHostIssueCycles() > 0 || calib.getTlbMissCycles() > 0)
     fifo_["host#0"] = std::make_unique<FifoLedger>("host#0", 1);
   for (const auto &ln : target.links())
     prio_[ln.name()] = std::make_unique<PriorityLedger>(ln.name(), losses_);
@@ -344,6 +344,15 @@ void PlaybackEngine::declare(OpId op) {
 void PlaybackEngine::declarePhase(OpId op, int idx, int64_t windowStart) {
   const Phase &phase = quotes_[op].phases[idx];
 
+  // TLB amortization (page-granular): see the tlbWarmKeys_ comment in
+  // PlaybackEngine.h. A key's first occurrence pays the full miss and marks
+  // the page warm; later hits are skipped (nominal=0, no host occupancy).
+  const bool isTlbPhase = phase.name == "tlb";
+  const bool tlbHit = isTlbPhase && tlbWarmKeys_.count(phase.tlbKey);
+  if (isTlbPhase && !tlbHit)
+    tlbWarmKeys_.insert(phase.tlbKey);
+  const int64_t nominalWindow = tlbHit ? 0 : phase.nominalWindow;
+
   // Stage 1 — declaration invariant: never settle into the settled past.
   windowStart = std::max<int64_t>(windowStart, now_);
 
@@ -351,6 +360,8 @@ void PlaybackEngine::declarePhase(OpId op, int idx, int64_t windowStart) {
   int64_t actualStart = windowStart;
   llvm::SmallVector<QueuedItem, 4> queued;
   for (const auto &dm : phase.demands) {
+    if (tlbHit && dm->kind == Demand::Kind::HostIssue)
+      continue; // warm 命中：不发 TLB 请求，不占 host 通道
     actualStart = std::max(
         actualStart, strategyFor(*dm).raiseActual(*this, *dm, windowStart, queued));
   }
@@ -358,7 +369,7 @@ void PlaybackEngine::declarePhase(OpId op, int idx, int64_t windowStart) {
   // Stage 3 — completion lower bound: nominal + BlockQueue completion bounds.
   // Host-issue slots (countsForCompletion=false) delay the start and book the
   // channel, but issuing runs beside execution so they never extend completion.
-  int64_t completion = std::max(windowStart, actualStart + phase.nominalWindow);
+  int64_t completion = std::max(windowStart, actualStart + nominalWindow);
   for (const QueuedItem &q : queued)
     if (q.countsForCompletion)
       completion = std::max(completion, q.served + q.span);
@@ -374,8 +385,11 @@ void PlaybackEngine::declarePhase(OpId op, int idx, int64_t windowStart) {
       losses_[opName(op)]["queue:" + q.resource] += q.served - windowStart;
     fifoLedger(q.resource)->book(q.served, q.span, opName(op));
   }
-  for (const auto &dm : phase.demands)
+  for (const auto &dm : phase.demands) {
+    if (tlbHit && dm->kind == Demand::Kind::HostIssue)
+      continue;
     strategyFor(*dm).place(*this, *dm, *inst);
+  }
 
   PhaseInstance *raw = inst.get();
   instances_.push_back(std::move(inst));
