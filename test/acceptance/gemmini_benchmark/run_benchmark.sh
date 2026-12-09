@@ -68,7 +68,9 @@ for entry in "${CASES[@]}"; do
   fi
 
   args=(--input="$d/input.mlir" --target="$TARGET")
-  [ -n "$prior" ] && args+=(--prior="$d/$prior")
+  # prior.mlir is a machine-family prior shared by all anchors, so it lives at
+  # the benchmark root, not inside each aN_* fixture directory.
+  [ -n "$prior" ] && args+=(--prior="$ROOT/$prior")
 
   perfer_total=$("$PERF" "${args[@]}" | grep '^total_cycles:' | grep -oE '[0-9]+')
 

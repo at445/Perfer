@@ -16,7 +16,7 @@ module {
   func.func @doublebuffer_impl(
       %A: memref<512xi8>,   // 2 tiles of 16x16 int8
       %B: memref<512xi8>,
-      %C: memref<512xi32>   // 2 tiles of 16x16 int32
+      %C: memref<512xi8>   // 2 tiles of 16x16 int8
   ) {
     %free = perf.token.init
 
@@ -29,9 +29,9 @@ module {
     %c1 = perf.alloc : memref<256xi32, #perf.space<"acc", 16, 16>>
 
     // Tile 0 loads.
-    %la0 = perf.dma_load %A, %a0 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %la0 = perf.dma_load %A, %a0 [%free] {bytes = 256, page = 0, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 0, 32>>, !perf.token) -> !perf.token
-    %lb0 = perf.dma_load %B, %b0 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %lb0 = perf.dma_load %B, %b0 [%free] {bytes = 256, page = 1, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 32, 32>>, !perf.token) -> !perf.token
 
     // Tile 0 matmul.
@@ -43,9 +43,9 @@ module {
          memref<256xi32, #perf.space<"acc", 0, 16>>, !perf.token, !perf.token) -> !perf.token
 
     // Tile 1 loads: depend only on %free (not on %c0t) → overlap with compute0.
-    %la1 = perf.dma_load %A, %a1 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %la1 = perf.dma_load %A, %a1 [%free] {bytes = 256, page = 0, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 64, 32>>, !perf.token) -> !perf.token
-    %lb1 = perf.dma_load %B, %b1 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %lb1 = perf.dma_load %B, %b1 [%free] {bytes = 256, page = 1, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 96, 32>>, !perf.token) -> !perf.token
 
     // Tile 1 matmul: array is serialized after matmul0 via %c0t.
@@ -57,10 +57,10 @@ module {
          memref<256xi32, #perf.space<"acc", 16, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token
 
     // Stores (serialized on the write channel, disjoint DRAM regions).
-    %s0 = perf.dma_store %c0, %C [%c0t] {bytes = 1024, resource = #perf.res<"dma_write", 0>}
-      : (memref<256xi32, #perf.space<"acc", 0, 16>>, memref<512xi32>, !perf.token) -> !perf.token
-    %s1 = perf.dma_store %c1, %C [%c1t, %s0] {bytes = 1024, resource = #perf.res<"dma_write", 0>}
-      : (memref<256xi32, #perf.space<"acc", 16, 16>>, memref<512xi32>, !perf.token, !perf.token) -> !perf.token
+    %s0 = perf.dma_store %c0, %C [%c0t] {bytes = 256, page = 2, resource = #perf.res<"dma_write", 0>}
+      : (memref<256xi32, #perf.space<"acc", 0, 16>>, memref<512xi8>, !perf.token) -> !perf.token
+    %s1 = perf.dma_store %c1, %C [%c1t, %s0] {bytes = 256, page = 2, resource = #perf.res<"dma_write", 0>}
+      : (memref<256xi32, #perf.space<"acc", 16, 16>>, memref<512xi8>, !perf.token, !perf.token) -> !perf.token
 
     perf.fence [%s0, %s1]
     return

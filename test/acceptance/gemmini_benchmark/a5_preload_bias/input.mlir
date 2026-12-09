@@ -14,7 +14,7 @@ module {
       %A: memref<512xi8>,   // 16x16 int8
       %B: memref<512xi8>,
       %D: memref<512xi8>,   // 16x16 int8 bias
-      %C: memref<256xi32>   // 16x16 int32 output
+      %C: memref<256xi8>   // 16x16 int8 output
   ) {
     %free = perf.token.init
 
@@ -24,11 +24,11 @@ module {
     %d0 = perf.alloc : memref<512xi8, #perf.space<"spad", 64, 32>>
     %c0 = perf.alloc : memref<256xi32, #perf.space<"acc", 0, 16>>
 
-    %la = perf.dma_load %A, %a0 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %la = perf.dma_load %A, %a0 [%free] {bytes = 256, page = 0, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 0, 32>>, !perf.token) -> !perf.token
-    %lb = perf.dma_load %B, %b0 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %lb = perf.dma_load %B, %b0 [%free] {bytes = 256, page = 1, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 32, 32>>, !perf.token) -> !perf.token
-    %ld = perf.dma_load %D, %d0 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %ld = perf.dma_load %D, %d0 [%free] {bytes = 256, page = 2, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 64, 32>>, !perf.token) -> !perf.token
 
     // matmul WITH bias preload: reads bias tile D from spad into the PEs,
@@ -43,8 +43,8 @@ module {
          memref<512xi8, #perf.space<"spad", 64, 32>>,
          !perf.token, !perf.token, !perf.token) -> !perf.token
 
-    %st0 = perf.dma_store %c0, %C [%c0t] {bytes = 1024, resource = #perf.res<"dma_write", 0>}
-      : (memref<256xi32, #perf.space<"acc", 0, 16>>, memref<256xi32>, !perf.token) -> !perf.token
+    %st0 = perf.dma_store %c0, %C [%c0t] {bytes = 256, page = 3, resource = #perf.res<"dma_write", 0>}
+      : (memref<256xi32, #perf.space<"acc", 0, 16>>, memref<256xi8>, !perf.token) -> !perf.token
 
     perf.fence [%st0]
     return

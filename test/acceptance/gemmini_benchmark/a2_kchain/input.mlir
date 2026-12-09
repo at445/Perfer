@@ -22,7 +22,7 @@ module {
   func.func @kchain_impl(
       %A: memref<2048xi8>,   // 16x64 int8 = 4 slices of 512 B
       %B: memref<2048xi8>,   // 64x16 int8 = 4 slices of 512 B
-      %C: memref<256xi32>    // 16x16 int32 output
+      %C: memref<256xi8>    // 16x16 int8 output
   ) {
     %free = perf.token.init
 
@@ -40,21 +40,21 @@ module {
 
     // DMA all A and B slices in. The read channel serializes them on the
     // shared DRAM bus; issue order matches the probe's mvin order.
-    %la0 = perf.dma_load %A, %a0 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %la0 = perf.dma_load %A, %a0 [%free] {bytes = 256, page = 0, resource = #perf.res<"dma_read", 0>}
       : (memref<2048xi8>, memref<512xi8, #perf.space<"spad", 0, 32>>, !perf.token) -> !perf.token
-    %la1 = perf.dma_load %A, %a1 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %la1 = perf.dma_load %A, %a1 [%free] {bytes = 256, page = 0, resource = #perf.res<"dma_read", 0>}
       : (memref<2048xi8>, memref<512xi8, #perf.space<"spad", 32, 32>>, !perf.token) -> !perf.token
-    %la2 = perf.dma_load %A, %a2 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %la2 = perf.dma_load %A, %a2 [%free] {bytes = 256, page = 0, resource = #perf.res<"dma_read", 0>}
       : (memref<2048xi8>, memref<512xi8, #perf.space<"spad", 64, 32>>, !perf.token) -> !perf.token
-    %la3 = perf.dma_load %A, %a3 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %la3 = perf.dma_load %A, %a3 [%free] {bytes = 256, page = 0, resource = #perf.res<"dma_read", 0>}
       : (memref<2048xi8>, memref<512xi8, #perf.space<"spad", 96, 32>>, !perf.token) -> !perf.token
-    %lb0 = perf.dma_load %B, %b0 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %lb0 = perf.dma_load %B, %b0 [%free] {bytes = 256, page = 1, resource = #perf.res<"dma_read", 0>}
       : (memref<2048xi8>, memref<512xi8, #perf.space<"spad", 128, 32>>, !perf.token) -> !perf.token
-    %lb1 = perf.dma_load %B, %b1 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %lb1 = perf.dma_load %B, %b1 [%free] {bytes = 256, page = 1, resource = #perf.res<"dma_read", 0>}
       : (memref<2048xi8>, memref<512xi8, #perf.space<"spad", 160, 32>>, !perf.token) -> !perf.token
-    %lb2 = perf.dma_load %B, %b2 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %lb2 = perf.dma_load %B, %b2 [%free] {bytes = 256, page = 1, resource = #perf.res<"dma_read", 0>}
       : (memref<2048xi8>, memref<512xi8, #perf.space<"spad", 192, 32>>, !perf.token) -> !perf.token
-    %lb3 = perf.dma_load %B, %b3 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %lb3 = perf.dma_load %B, %b3 [%free] {bytes = 256, page = 1, resource = #perf.res<"dma_read", 0>}
       : (memref<2048xi8>, memref<512xi8, #perf.space<"spad", 224, 32>>, !perf.token) -> !perf.token
 
     // Slice 0: seed the PEs with zeros, then A0·B0 (no writeback — partial sum
@@ -98,8 +98,8 @@ module {
          !perf.token, !perf.token, !perf.token) -> !perf.token
 
     // Store result
-    %st0 = perf.dma_store %c0, %C [%c_3] {bytes = 1024, resource = #perf.res<"dma_write", 0>}
-      : (memref<256xi32, #perf.space<"acc", 0, 16>>, memref<256xi32>, !perf.token) -> !perf.token
+    %st0 = perf.dma_store %c0, %C [%c_3] {bytes = 256, page = 2, resource = #perf.res<"dma_write", 0>}
+      : (memref<256xi32, #perf.space<"acc", 0, 16>>, memref<256xi8>, !perf.token) -> !perf.token
 
     perf.fence [%st0]
     return

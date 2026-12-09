@@ -14,7 +14,7 @@ module {
   func.func @multitile_impl(
       %A: memref<512xi8>,   // 32x16 int8 = 2 row-blocks of 16x16 (256B each? see below)
       %B: memref<512xi8>,   // 16x32 int8 = 2 col-blocks of 16x16
-      %C: memref<1024xi32>  // 32x32 int32 output (4 tiles of 16x16)
+      %C: memref<1024xi8>  // 32x32 int8 output (4 tiles of 16x16)
   ) {
     %free = perf.token.init
 
@@ -31,13 +31,13 @@ module {
     %c11 = perf.alloc : memref<256xi32, #perf.space<"acc", 48, 16>>
 
     // DMA in all four input tiles.
-    %la0 = perf.dma_load %A, %a0 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %la0 = perf.dma_load %A, %a0 [%free] {bytes = 256, page = 0, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 0, 32>>, !perf.token) -> !perf.token
-    %la1 = perf.dma_load %A, %a1 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %la1 = perf.dma_load %A, %a1 [%free] {bytes = 256, page = 0, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 32, 32>>, !perf.token) -> !perf.token
-    %lb0 = perf.dma_load %B, %b0 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %lb0 = perf.dma_load %B, %b0 [%free] {bytes = 256, page = 1, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 64, 32>>, !perf.token) -> !perf.token
-    %lb1 = perf.dma_load %B, %b1 [%free] {bytes = 512, resource = #perf.res<"dma_read", 0>}
+    %lb1 = perf.dma_load %B, %b1 [%free] {bytes = 256, page = 1, resource = #perf.res<"dma_read", 0>}
       : (memref<512xi8>, memref<512xi8, #perf.space<"spad", 96, 32>>, !perf.token) -> !perf.token
 
     // Tile (0,0)
@@ -47,8 +47,8 @@ module {
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>, memref<512xi8, #perf.space<"spad", 64, 32>>,
          memref<256xi32, #perf.space<"acc", 0, 16>>, !perf.token, !perf.token) -> !perf.token
-    %s00 = perf.dma_store %c00, %C [%c00t] {bytes = 1024, resource = #perf.res<"dma_write", 0>}
-      : (memref<256xi32, #perf.space<"acc", 0, 16>>, memref<1024xi32>, !perf.token) -> !perf.token
+    %s00 = perf.dma_store %c00, %C [%c00t] {bytes = 256, page = 2, resource = #perf.res<"dma_write", 0>}
+      : (memref<256xi32, #perf.space<"acc", 0, 16>>, memref<1024xi8>, !perf.token) -> !perf.token
 
     // Tile (0,1)
     %c01t = perf.matmul %a0, %b1, %c01 [%la0, %lb1, %c00t] {
@@ -57,8 +57,8 @@ module {
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 0, 32>>, memref<512xi8, #perf.space<"spad", 96, 32>>,
          memref<256xi32, #perf.space<"acc", 16, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token
-    %s01 = perf.dma_store %c01, %C [%c01t, %s00] {bytes = 1024, resource = #perf.res<"dma_write", 0>}
-      : (memref<256xi32, #perf.space<"acc", 16, 16>>, memref<1024xi32>, !perf.token, !perf.token) -> !perf.token
+    %s01 = perf.dma_store %c01, %C [%c01t, %s00] {bytes = 256, page = 2, resource = #perf.res<"dma_write", 0>}
+      : (memref<256xi32, #perf.space<"acc", 16, 16>>, memref<1024xi8>, !perf.token, !perf.token) -> !perf.token
 
     // Tile (1,0)
     %c10t = perf.matmul %a1, %b0, %c10 [%la1, %lb0, %c01t] {
@@ -67,8 +67,8 @@ module {
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 32, 32>>, memref<512xi8, #perf.space<"spad", 64, 32>>,
          memref<256xi32, #perf.space<"acc", 32, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token
-    %s10 = perf.dma_store %c10, %C [%c10t, %s01] {bytes = 1024, resource = #perf.res<"dma_write", 0>}
-      : (memref<256xi32, #perf.space<"acc", 32, 16>>, memref<1024xi32>, !perf.token, !perf.token) -> !perf.token
+    %s10 = perf.dma_store %c10, %C [%c10t, %s01] {bytes = 256, page = 2, resource = #perf.res<"dma_write", 0>}
+      : (memref<256xi32, #perf.space<"acc", 32, 16>>, memref<1024xi8>, !perf.token, !perf.token) -> !perf.token
 
     // Tile (1,1)
     %c11t = perf.matmul %a1, %b1, %c11 [%la1, %lb1, %c10t] {
@@ -77,8 +77,8 @@ module {
       resource = #perf.res<"array", 0>
     } : (memref<512xi8, #perf.space<"spad", 32, 32>>, memref<512xi8, #perf.space<"spad", 96, 32>>,
          memref<256xi32, #perf.space<"acc", 48, 16>>, !perf.token, !perf.token, !perf.token) -> !perf.token
-    %s11 = perf.dma_store %c11, %C [%c11t, %s10] {bytes = 1024, resource = #perf.res<"dma_write", 0>}
-      : (memref<256xi32, #perf.space<"acc", 48, 16>>, memref<1024xi32>, !perf.token, !perf.token) -> !perf.token
+    %s11 = perf.dma_store %c11, %C [%c11t, %s10] {bytes = 256, page = 2, resource = #perf.res<"dma_write", 0>}
+      : (memref<256xi32, #perf.space<"acc", 48, 16>>, memref<1024xi8>, !perf.token, !perf.token) -> !perf.token
 
     perf.fence [%s00, %s01, %s10, %s11]
     return
