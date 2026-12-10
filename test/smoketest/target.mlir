@@ -11,12 +11,20 @@
 // Parameter provenance:
 //   - capacity/banks/row widths: Gemmini default config values (exact):
 //     sp_banks=4 (Configs.scala:44), acc_banks=2 (Configs.scala:45).
-//   - fixed_latency_cycles = 33: warm DMA issue latency (TLB hit, no miss),
-//     measured from RTL: a 16 B mvin costs 33 cycles of which only 1 is the
-//     bus transfer, so the fixed issue overhead is ~32-33 cycles. The TLB
-//     miss component has been split out into the family prior (prior.mlir:
-//     tlb_miss_cycles x expected_misses), so this value is the bare DRAM-side
-//     fixed cost and will be retired when a Ramulator-grade DRAM model lands.
+//   - dma_read fixed_latency_cycles = 33: warm read (mvin) issue latency
+//     (TLB hit, no miss), measured from RTL: a 16 B mvin costs 33 cycles of
+//     which only 1 is the bus transfer, so the fixed issue overhead is ~32.
+//     The TLB miss component has been split out into the family prior
+//     (prior.mlir: tlb_miss_cycles x expected_misses), so this value is the
+//     bare DRAM-side fixed cost and will be retired when a Ramulator-grade
+//     DRAM model lands.
+//   - dma_write fixed_latency_cycles = 29: warm write (mvout) issue latency,
+//     measured from RTL (perfer-study/probe/perfer_probe_dma_store_size.c):
+//     a warm mvout costs 30/31/33/37 cycles for 16/32/64/128 B, i.e. a fixed
+//     cost of ~29 plus a byte-exact 16 B/cycle transfer. Store is ~3 cycles
+//     cheaper to issue than load (StreamWriter vs StreamReader startup), not
+//     slower — the earlier "store is ~30 slower" reading conflated cold-TLB
+//     stores (first write to a page) with warm loads.
 //   - bias_pour_cycles = 24: fill-channel pour cost of reading D from the
 //     accumulator SRAM into the PE registers on D-present (bias) preloads.
 //     Together with the TLB correction on the case's two DMA ops it replaces
@@ -56,7 +64,7 @@ perf.target_def @gemmini16_os #perf.target<
       spaces = ["spad", "acc"],
       config = #perf.dma<
         read_ports = 1, write_ports = 1,
-        fixed_latency_cycles = 33,
+        fixed_latency_cycles = 29,
         max_outstanding = 8,
         bytes_per_burst = 64
       >

@@ -56,3 +56,9 @@ for f in "$ROOT"/concurrent/*.mlir; do
   [ -f "$g" ] || continue
   run_case "$f" "$(cat "$g")"
 done
+for f in "$ROOT"/store_sweep/*.mlir; do
+  [ -f "$f" ] || continue
+  g="${f%.mlir}.txt"
+  [ -f "$g" ] || continue
+  run_case "$f" "$(cat "$g")"
+done
