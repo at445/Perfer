@@ -12,10 +12,11 @@ CostModel parameter so a mismatch is attributable to exactly one mechanism.
 
 - RTL probes run **warm** (same-page, `tlb_req=0`): a preceding flush + touch
   warms the shared TLB, so the recorded cycles are pure DMA (fixed + transfer +
-  contention), with **no TLB miss**.
-- Perfer is therefore replayed **without `--prior`** (identity prior,
-  `tlb_miss_cycles=0`): the TLB amortization path is intentionally off here.
-  TLB is a separate, later alignment axis.
+  contention), with **no TLB miss**. The one exception is `tlb_cross/`, which
+  deliberately exercises a cold load + a same/different-page store.
+- Warm groups are replayed **without `--prior`** (identity prior,
+  `tlb_miss_cycles=0`); `tlb_cross/` replays **with** the family prior so the
+  TLB dedup path is exercised.
 - `total_cycles` is the single asserted metric per fixture.
 
 ## Cases
@@ -26,12 +27,14 @@ CostModel parameter so a mismatch is attributable to exactly one mechanism.
 | `store_sweep/dma_{16,32,64,128,256}` | dma_write fixed_latency + bytes_per_cycle + burst granularity | 30 / 31 / 33 / 37 / 51 |
 | `pipeline/chain_{2,4,8,16}` | max_outstanding (pipeline amortization) | 68 / 105 / 178 / 322 |
 | `concurrent/load_store` | dram_read/write_bus independence | 62 |
+| `order/load_store`, `order/store_load` | sequential read→write / write→read (bus turnaround) | 92 / 92 |
+| `tlb_cross/same_page`, `tlb_cross/diff_page` | cross-load/store TLB dedup (shared TLB) | 154 / 164 |
 
 ## Data provenance
 
 Golden values are from `chipyard/perfer-study/results/`:
 `dma_size_sweep.txt`, `dma_store_size.txt`, `dma_pipeline.txt`,
-`dma_concurrent.txt`.
+`dma_concurrent.txt`, `dma_order.txt`, `dma_tlb_cross.txt`.
 
 > ⚠️ Caveat: the `pipeline` and `concurrent` probes use `gemmini_mvin` (with
 > `config_st`) and a `read_cycles`-fenced measurement window, while
@@ -65,8 +68,12 @@ bash test/acceptance/9_DMA_aligned/compare.sh
 | pipeline/chain_8 | 178 | 161 | -9.55% |
 | pipeline/chain_16 | 322 | 289 | -10.25% |
 | concurrent/load_store | 62 | 49 | -20.97% |
+| order/load_store | 92 | 94 | +2.17% |
+| order/store_load | 92 | 94 | +2.17% |
+| tlb_cross/same_page | 154 | 135 | -12.34% |
+| tlb_cross/diff_page | 164 | 176 | +7.32% |
 
-## Five attributable mismatches
+## Seven attributable mismatches
 
 1. **Burst granularity over-pads small transfers** (`size_sweep`/`store_sweep`
    16/32/64 B). `DmaCostModel` quotes the bus side as `ceil(bytes/64) * 4`, so
@@ -101,4 +108,37 @@ bash test/acceptance/9_DMA_aligned/compare.sh
    store collapses to `max(load, store) = 49`, but RTL is 62 — the two TileLink
    masters still see some DRAM-layer contention that the independent-bus model
    drops.
+
+6. **No bus turnaround on sequential read↔write** (`order`, +2.17%). Perfer
+   serializes a load→store chain at 94 = 49 + 45, and RTL is 92 (both
+   directions: `load_then_store` = `store_then_load` = 92). The 2-cycle
+   residual is the load fixed_latency off-by-one (33 vs 32), not a turnaround
+   penalty — the StreamReader/StreamWriter direction switch is free at the
+   DRAM layer. The +2% is the same `fixed_latency` bias as the single-op
+   `size_sweep` cases.
+
+7. **Cold vs conflict TLB miss are conflated** (`tlb_cross`). The dedup logic
+   itself is correct (same-page store does not re-pay the miss; different-page
+   does), but the absolute cycles drift because `tlb_miss_cycles = 41` is the
+   *cold* miss (empty TLB, full page walk). A *conflict* miss — store target
+   page absent while the TLB already holds the load's page — costs only ~10
+   cycles in RTL (164 − 154). Perfer charges the full 41 for the store miss
+   (diff_page +7.3%) and also misses the ~15-cycle per-client L0 register-filter
+   cold start on the store side (same_page −12.3%): the L0 filter is
+   **per-client** in RTL (`FrontendTLB.scala`: one `last_translated_*` register
+   per load/store client), while Perfer dedups globally by `tlbKey`.
+
+## TLB cross-model notes
+
+- TLB translation happens **only** on `dma_load`/`dma_store` (the DRAM side of
+  the DMA plane). `matmul` is pure on-chip (spad → array → acc) and has no TLB.
+- The shared FrontendTLB (`use_shared_tlb=true`) is deduplicated by page; the
+  L0 register filter is per-client. Perfer's `tlbKey` (page → base_addr/page →
+  memref pointer) models the shared-TLB dedup but not the per-client L0 cold
+  start, and uses a single `tlb_miss_cycles` for both cold and conflict misses.
+- The `tlbKey` pointer fallback (`val:0x...` from the DRAM memref's opaque
+  pointer) breaks cross-direction dedup: a load whose source `A` and a store
+  whose target `C` are *different memrefs* on the same page get different keys
+  and fail to dedup. Use explicit `page` (or `base_addr`) on both ops when they
+  share a page.
 
