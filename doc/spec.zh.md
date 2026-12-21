@@ -20,20 +20,23 @@ IR 的正确性只依赖偏序（partial order）；性能依赖调度（schedul
 
 ### 1.2 偏序
 
-偏序 `≺` 由两类 SSA 边构成：普通数据值上的 use-def 边，以及 token 值上的 use-def 边。
+偏序 `≺` 是通过 token 类型的 use-def 边所表达的 happens-before 关系：
 
 $$
-\prec = \text{transitive closure}(\text{SSA use-def} \cup \text{token use-def})
+\prec = \text{transitive closure}(\text{token use-def})
 $$
 
-只有在偏序下不可比（incomparable）的 op 才可以并行执行。若偏序退化为全序，则没有任何并行性可挖掘。
+只有在偏序下不可比（incomparable）的 op 才可并行执行/仿真。
 
 ### 1.3 Token
 
-`!perf.token` 承载 happens-before 关系，只表达真实的数据与内存依赖：
+`!perf.token` 是 happens-before 关系的统一表示，后续仿真器、verifier、调度器只会从 token 图推导 happens-before。
 
-- 对不可变 tensor 和 scalar 的依赖用 SSA use-def 表达，不需要 token；
-- 对可变 memref 和 bank 的 RAW、WAR、WAW 依赖必须用 token 补全；
+`!perf.token`表达了真实的数据与内存依赖：
+
+- 不可变 tensor值 和 scalar 值仍通过 SSA operand 传值，但其数据依赖关系必须显式的补全成 token 类型的use-def边；
+- 可变 memref 和 bank 的 RAW、WAR、WAW 依赖必须由 token 补全；
+- 依赖跨区域时，token 需要经过 block argument、`iter_args`、`scf.yield` 转发，token本身所承载的happens-before 关系随之跨区域传递。
 - token 不表达调度偏好（比如"我想让它先跑"）；
 - token 不表达资源争用顺序。资源顺序属于调度。
 
@@ -207,7 +210,7 @@ conflict(u, v) ⟺ root_u == root_v ∧ [a_u, b_u) ∩ [a_v, b_v) ≠ ∅
 
 ### 3.4 与通用 MLIR pass 的对齐
 
-顺序的真相是：不可变值用 SSA use-def，可变内存用 token。MemoryEffects 存在只是为了防止通用 pass 错误处理带副作用的 op，它们不是顺序真相。
+顺序的真相是 token；普通 SSA operand 只传值。MemoryEffects 存在只是为了防止通用 pass 错误处理带副作用的 op，它们不是顺序真相。
 
 因此携带 token 的 op 必须：
 
@@ -219,15 +222,17 @@ conflict(u, v) ⟺ root_u == root_v ∧ [a_u, b_u) ∩ [a_v, b_v) ≠ ∅
 
 ## 4. 验证规则
 
-以下规则中，偏序 `≺` 是 SSA use-def 与 token use-def 的传递闭包（见 1.2）。
+以下规则中，偏序 `≺` 是 token use-def 的传递闭包（见 1.2）。
 
 ### R1 可达性
 
 对每个 op，其每个 memref operand 所在的 memory space 必须落在该 op placement 资源的连通范围内。bank 从地址推导，不参与连通性判定。
 
-### R2 无环
+### R2 无环与依赖覆盖
 
-token 偏序必须无环，包括 `iter_args` 的携带边。
+token 偏序按动态 op 实例必须无环。对 `scf.for`，验证器区分迭代内边（距离 0）与 loop-carried 边（距离 ≥ 1），后者只约束不同迭代；不得把 `iter_args`/`scf.yield` 的词法闭环直接判为环。
+
+每个不可变 tensor/scalar 的数据依赖 `p → c` 必须有对应 token 路径 `p ≺ c`。
 
 ### R3 调度合法性
 
@@ -386,9 +391,11 @@ perf.target_def @systolic_npu_v1 #perf.target<
 
 仿真器重放编译器给出的顺序，不引入自己的动态调度。无 `perf.schedule` 标注时，同一 in_order 资源上的 op 按块内程序文本顺序重放（1.4 的默认规则）；有标注时按标注（R3 已保证其为偏序的线性扩张）。
 
-一个 op 就绪当且仅当：其全部 token 前驱已*释放*它，且它位于所在资源队列的队首。就绪条件违反会导致 replay 死锁（见 R3）。
+`scf.for` 保留迭代语义：block argument 按迭代绑定 token，`scf.yield` 把 token 传向下一迭代或循环结果，不产生独立运行时事件。replay 按动态实例解析前驱，不把词法回边当作当前迭代的自依赖，也不默认串行化全部迭代。
 
-token 释放是相位粒度而非 op 粒度的。消费者只*写*生产者读过的 buffer（纯 WAR 复用）时，生产者读完输入即释放，writeback/drain 尾巴不拖延复用；消费者为读型（可能消费生产者输出）时仍等生产者 op 完成。释放点由生产者的成本报价推导，无法证明提前释放的按 op 完成释放，保持保守。
+一个 op 就绪当且仅当：其全部 token 前驱已*释放*它，且它位于所在资源队列的队首（普通数据依赖已由 R2 覆盖，replay 不再单独检查）。违反会导致 replay 死锁（见 R3）。
+
+token 释放是相位粒度而非 op 粒度的。消费者只*写*生产者读过的 buffer（纯 WAR 复用）时，生产者读完输入即释放，writeback/drain 尾巴不拖延复用；消费者为读型（RAW，可能消费生产者输出）时仍等生产者 op 完成。释放点由生产者的成本报价推导，无法证明提前释放的按 op 完成释放，保持保守。
 
 ```text
 例：m0 = matmul a_buf ... writeback = true        // 相位: input → writeback
