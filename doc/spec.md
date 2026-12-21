@@ -20,22 +20,25 @@ This principle organizes the whole document: chapter 2 defines the IR that expre
 
 ### 1.2 Partial Order
 
-The partial order `≺` is formed by two kinds of SSA edges: use-def edges on ordinary data values, and use-def edges on token values.
+The partial order `≺` is the happens-before relation expressed by use-def edges on token-typed values:
 
 $$
-\prec = \text{transitive closure}(\text{SSA use-def} \cup \text{token use-def})
+\prec = \text{transitive closure}(\text{token use-def})
 $$
 
-Only ops that are incomparable under the partial order may run in parallel. If the partial order degenerates into a total order, there is no parallelism left to exploit.
+Only ops that are incomparable under the partial order may execute or be simulated in parallel.
 
 ### 1.3 Tokens
 
-`!perf.token` carries the happens-before relation and expresses only genuine data and memory dependencies:
+`!perf.token` is the unified representation of the happens-before relation. The simulator, verifier and scheduler derive happens-before exclusively from the token graph.
 
-- dependencies on immutable tensors and scalars are expressed by SSA use-def and need no token;
-- RAW, WAR and WAW dependencies on mutable memrefs and banks must be completed by tokens;
-- a token does not express a scheduling preference such as "I would like this to run first";
-- a token does not express resource contention order. Resource order belongs to the schedule.
+`!perf.token` expresses genuine data and memory dependencies:
+
+- Immutable tensor and scalar values are still passed through SSA operands, but their data dependencies must be explicitly completed with token-typed use-def edges.
+- RAW, WAR and WAW dependencies on mutable memrefs and banks must be completed by tokens.
+- When a dependency crosses a region boundary, the token must be forwarded through a block argument, `iter_args`, or `scf.yield`; the happens-before relation carried by the token crosses the region boundary with it.
+- A token does not express a scheduling preference, such as "I want this to run first."
+- A token does not express resource contention order. Resource order belongs to the schedule.
 
 ### 1.4 Schedule
 
@@ -206,27 +209,29 @@ Buffers with distinct roots may well map to the same bank. That is not a conflic
 
 ### 3.4 Alignment with Generic MLIR Passes
 
-Ordering truth is: SSA use-def for immutable values, tokens for mutable memory. MemoryEffects exist only to keep generic passes from mishandling side-effecting ops; they are not the ordering truth.
+Tokens are the source of truth for ordering; ordinary SSA operands only pass values. MemoryEffects exist solely to prevent generic passes from mishandling ops with side effects; they are not the source of truth for ordering.
 
-An op carrying tokens must therefore:
+Therefore, an op carrying tokens must:
 
 - declare correct read and write MemoryEffects;
 - not be reordered by generic canonicalize, CSE, DCE or LICM according to text order or effect order;
-- be reordered only by the dialect's own scheduling passes, and only while respecting the partial order.
+- be reordered only by the dialect's own scheduling passes, and any such reordering must respect the partial order.
 
 ---
 
 ## 4. Verification Rules
 
-In the rules below, the partial order `≺` is the transitive closure of SSA use-def and token use-def (see 1.2).
+In the rules below, the partial order `≺` is the transitive closure of token use-def edges (see 1.2).
 
 ### R1 Reachability
 
 For every op, the memory space holding each of its memref operands must lie within the connectivity of that op's placement resource. Bank is derived from the address and takes no part in the connectivity test.
 
-### R2 Acyclicity
+### R2 Acyclicity and Dependency Coverage
 
-The token partial order must be acyclic, including `iter_args` carry edges.
+The token partial order over dynamic op instances must be acyclic. For `scf.for`, the verifier distinguishes intra-iteration edges (distance 0) from loop-carried edges (distance ≥ 1); the latter constrain only different iterations. A lexical cycle formed by `iter_args` and `scf.yield` must not be rejected as a dependency cycle.
+
+Every data dependency `p → c` on an immutable tensor or scalar must have a corresponding token path `p ≺ c`.
 
 ### R3 Schedule Legality
 
@@ -252,10 +257,10 @@ Checking only the total capacity of a space is insufficient. When the total fits
 
 The resident PE accumulator state of every `perf.matmul` must have an origin:
 
-- with `accumulate = "fresh"`, the origin is its own preload phase (the D operand, or synthesized zeros), which is self-contained and always legal;
-- with `accumulate = "continue"`, walking back along the token chain must reach another `perf.matmul` on the same array resource. Accumulating onto array register state of unknown provenance is not allowed.
+- With `accumulate = "fresh"`, the origin is its own preload phase (the D operand or synthesized zeros). It is self-contained and always legal.
+- With `accumulate = "continue"`, walking back along the token chain must reach another `perf.matmul` on the same array resource. Accumulating onto array register state of unknown provenance is not allowed.
 
-In addition, a `matmul` whose preload phase overwrites the PE register state (`accumulate = "fresh"`) must be ordered against the previous tile's writeback: that writeback must complete before the preload begins. This WAR dependency is carried by the token partial order, and its absence is a rejection. A K-chain (`accumulate = "continue"` slices) is exempt from this WAR check between its own slices, since the resident accumulator is the chain's whole point.
+In addition, a `matmul` with `accumulate = "fresh"` overwrites the PE registers. Therefore, any other matmul on the same array that is incomparable with it under the partial order constitutes a WAR violation: the preload overwrites the resident state before the other matmul's writeback has completed. This static check is precise for straight-line IR. Coverage of edges carried by `iter_args` in `scf.for` (backtracking a K-chain across iterations) depends on dynamic token analysis and steady-state fast-forwarding, and will be completed as a dedicated follow-up.
 
 ### Rules and the Schedule
 
@@ -359,14 +364,14 @@ The simulator does one thing: **hang every op's demand onto the timeline by toke
 
 | Settlement mode | Timing | Applicable resources | Semantics |
 |---|---|---|---|
-| Queue-exclusive | Settled at declaration, whole-span exclusive | DMA channels (`max_outstanding` concurrent slots) | First-come-first-served, whole-span mutual exclusion |
-| Cycle-by-cycle | Hung at declaration, settled on the timeline | bank ports, `dram_bus` | Preemptive arbitration by priority, cycle by cycle |
+| Queue-exclusive | Settled upon declaration; the entire span is exclusive | DMA channels (`max_outstanding` concurrent slots) | First come, first served; mutual exclusion for the entire span |
+| Cycle-by-cycle arbitration | Suspended upon declaration and settled cycle by cycle on the timeline | Bank ports, `dram_bus` | Preemptive cycle-by-cycle arbitration by priority |
 
-Occupancy is recorded as **granted fragments** — a preempted request fragments its occupancy, never a single interval that would over-count the cycles it was pushed out.
+Occupancy is recorded as **granted fragments**: a preempted request has its occupancy split into fragments, rather than being recorded as one whole interval that would overestimate its cycles.
 
 ### 6.3 Interleaved Declaration at Phase Granularity
 
-The simulator advances phase by phase: an op becomes ready → declare its first phase; a phase completes → declare the next; the last phase completes → mark the op done and wake successors.
+The simulator advances with phases interleaved: an op becomes ready → declare its first phase; a phase completes → declare the next; the last phase completes → mark the op complete and wake its successors.
 
 Declaration invariant: a phase's `window_start` is never earlier than the declaration instant; the timeline never rewrites settled history (no rollback, no invalidation, no versioning).
 
@@ -374,31 +379,33 @@ Declaration invariant: a phase's `window_start` is never earlier than the declar
 
 ### 6.4 Exact Fast-Forwarding
 
-`k = min(each winner's remaining span, time to the next event)`; the winner is constant within the window, so granting k cycles at once is equivalent to granting cycle by cycle.
+`k = min(each winner's remaining span, number of cycles until the next event)`; the winners remain constant within the window, so granting k cycles at once is equivalent to granting them cycle by cycle.
 
 ### 6.5 Readiness and Schedule
 
-The simulator replays the compiler's order and introduces no dynamic scheduling of its own. Without a `perf.schedule` annotation, ops on the same in_order resource replay in block program order (the default rule in 1.4); with an annotation, the annotation is used (R3 already guarantees it is a linear extension of the partial order).
+The simulator replays the order supplied by the compiler and introduces no dynamic scheduling of its own. Without a `perf.schedule` annotation, ops on the same in_order resource replay in block program order (the default rule in 1.4); with an annotation, the annotation is used (R3 already guarantees that it is a linear extension of the partial order).
 
-An op is ready exactly when all of its token predecessors have *released* it and it sits at the head of its resource queue. A violation of the readiness condition manifests as replay deadlock (see R3).
+`scf.for` preserves iteration semantics: block arguments bind tokens per iteration, and `scf.yield` forwards a token to the next iteration or to the loop result without producing an independent runtime event. Replay resolves predecessors by dynamic instance; it neither treats a lexical backedge as a self-dependency of the current iteration nor serializes all iterations by default.
 
-Token release is phase-granular, not op-granular. When the consumer only *writes* what the producer read (a pure WAR reuse), the edge releases as soon as the producer has consumed its inputs — the writeback/drain tail must not delay the reuse. When the consumer reads (it may consume the producer's output), the edge still releases only at op done. The release point is derived from the producer's cost-model quote; a quote that cannot prove an early release point releases at op done, keeping the single-token contract conservative.
+An op is ready if and only if all of its token predecessors have *released* it and it is at the head of its resource queue (ordinary data dependencies are already covered by R2, so replay does not check them separately). A violation causes replay deadlock (see R3).
+
+Token release occurs at phase granularity rather than op granularity. When a consumer only *writes* a buffer read by the producer (pure WAR reuse), the producer releases it as soon as it has finished reading its inputs; the writeback/drain tail does not delay reuse. When the consumer is a reader (RAW, potentially consuming the producer's output), it still waits for the producer op to complete. The release point is derived from the producer's cost quote. If early release cannot be proven, release occurs when the op completes, preserving conservative behavior.
 
 ```text
 Example: m0 = matmul a_buf ... writeback = true   // phases: input -> writeback
-         la = dma_load %A, a_buf [%m0]            // writes a_buf (WAR)
+         la = dma_load %A, a_buf [%m0]            // only writes a_buf (WAR)
 
   timeline:  |-- m0.input --|------ m0.writeback ------|
                             ^ la may issue here (a_buf fully read)
-                                                           ^ not after all of m0
+                                                       ^ not after all of m0 completes
 
-  contrast:  st = dma_store acc_c [%m0]           // reads m0's output (RAW)
-             must wait for m0.writeback — the data lands in acc only then.
+  contrast:  st = dma_store acc_c [%m0]                // reads m0's output (RAW)
+             must wait for m0.writeback to complete — the data lands in acc only then.
 ```
 
 ### 6.6 Arbitration Priority
 
-Judged by (priority group, declaration sequence): the smaller group wins, ties broken by declaration order. The grouping principle is that an in-flight array execution must not be preempted by background traffic — on Gemmini this order is instantiated as: array execute > DMA > zero-synthesis write.
+Arbitration is determined by (priority group, declaration sequence): the lower-numbered group wins, and ties are broken by declaration order. The grouping principle is to prevent background traffic from interrupting an array execution already in progress. On Gemmini, this order is instantiated as: array execution > DMA > zero-synthesis write.
 
 ### 6.7 Two-Sided Transfers
 
